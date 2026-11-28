@@ -21,20 +21,46 @@ curl -N --unix-socket "$HOME/.larkmate/events/messages.sock" http://localhost/ev
 | 参数 | 作用 |
 | --- | --- |
 | `chat` | 会话 ID，可重复传入 |
+| `chatName` / `chatRegex` | 会话名称精确匹配 / 正则匹配，可重复传入 |
 | `sender` | 发送人 ID，可重复传入 |
+| `senderName` / `senderRegex` | 发送人名称精确匹配 / 正则匹配，可重复传入 |
 | `type` | 消息类型数字，可重复传入；`4` 表示文本 |
-| `contains` | 正文包含指定文本 |
-| `excludeContains` | 正文不包含指定文本 |
+| `contains` / `textRegex` | 正文包含指定文本 / 符合正则，可重复传入 |
+| `excludeContains` / `excludeTextRegex` | 排除正文包含指定文本 / 符合正则的消息，可重复传入 |
 | `excludeSelf` | 设为 `true` 时排除当前账号发出的消息 |
 
-同一参数多次出现时，满足其一即可；不同参数之间须同时满足。文本匹配区分大小写。示例：
+同一维度的多个正向条件满足其一即可：例如 `sender`、`senderName` 和 `senderRegex` 之间为“或”。会话、发送人、类型、正向文本等不同维度之间为“且”；命中任意排除文本条件时，该消息会被排除。文本和名称默认区分大小写。示例：
 
 ```sh
 curl -N -G --unix-socket "$HOME/.larkmate/events/messages.sock" \
   --data-urlencode "chat=$CHAT_ID" --data-urlencode 'type=4' \
-  --data-urlencode 'contains=需要处理' --data-urlencode 'excludeSelf=true' \
+  --data-urlencode 'senderName=张三' --data-urlencode 'senderName=李四' \
+  --data-urlencode 'textRegex=^(需要处理|紧急)' --data-urlencode 'excludeSelf=true' \
   http://localhost/events
 ```
+
+对于大量条件或复杂组合，请使用 `POST /events` 配合 JSON 请求体建立订阅，响应仍为持续输出的 JSON Lines。文件中可包含任意数量的 ID、名称和条件：
+
+```json
+{
+  "anyOf": [
+    { "chatNames": ["需求群"], "senderNames": ["张三", "李四"], "textRegex": ["^紧急", "待处理"] },
+    { "chatIds": ["123456789"], "senderIds": ["111111111", "222222222"], "contains": ["上线", "发布"] }
+  ]
+}
+```
+
+```sh
+curl -N --unix-socket "$HOME/.larkmate/events/messages.sock" \
+  -H 'Content-Type: application/json' --data-binary @filters.json \
+  http://localhost/events
+```
+
+JSON 支持 `chatIds`、`chatNames`、`chatRegex`、`senderIds`、`senderNames`、`senderRegex`、`types`、`contains`、`excludeContains`、`textRegex`、`excludeTextRegex` 和 `excludeSelf`。除 `excludeSelf` 使用布尔值外，各项可使用单值或数组；`anyOf`、`allOf` 和 `not` 可嵌套组合条件。同层普通条件与组合条件同时生效。GET URL 受 HTTP 请求行长度限制，条件较多时应使用 POST。
+
+名称从飞书查询并短暂缓存；相同名称的多个会话或用户都会匹配，精确区分时请使用 ID。名称暂时无法获取且无法仅凭其他条件确定匹配结果时，不会转发该消息，会发出 `name_unavailable` 缺口事件。正文未能完整解析且无法确定文本条件时，会发出 `filter_input_unavailable`。私聊名称取飞书返回的会话名称，缺失时使用对方名称；不保证包含个人备注或群昵称。
+
+正则使用 RE2 语法，支持例如 `^`、`$`、`|` 和 `(?i)`；不支持反向引用或前瞻等部分 JavaScript 正则特性。非法或不支持的表达式会拒绝订阅。
 
 条件格式错误或包含未知参数时，服务返回 HTTP 400。与订阅相关或范围未知的 `gap` 事件仍会发送；启动服务时通过 `--chat` 指定的范围始终生效，订阅过滤无法扩大该范围。自定义过滤脚本用于下述规则模式，订阅连接不执行脚本。
 
@@ -69,7 +95,7 @@ socket 为 `0600`，父目录必须归当前用户所有且不能被其他用户
 larkmate listen-run --rules ./rules.json
 ```
 
-`run` 必填；省略 `chatIds` 或传入空数组时匹配全部会话，填写会话 ID 时只匹配指定会话。其他筛选项可省略，填写的条件同时生效。`types` 使用消息类型数字，`4` 表示文本；`contains` 和 `excludeContains` 区分大小写。`excludeSelf` 为 `true` 时跳过当前账号发送的消息。
+`run` 必填；省略会话条件或传入空数组时匹配全部会话。规则支持与 POST 订阅相同的名称、正则及组合条件，例如 `"senderNames": ["张三", "李四"]`。同一维度的 ID、名称和正则是“或”，不同维度是“且”。`types` 使用消息类型数字，`4` 表示文本；`excludeSelf` 为 `true` 时跳过当前账号发送的消息。
 
 过滤器和目标脚本均为固定的绝对可执行文件路径，`args` 为固定参数；消息不会经由 shell 解析。每次调用时，通过标准输入传入一行消息 JSON。过滤器退出码 `0` 表示匹配，`1` 表示不匹配，其余退出码或超时均视为错误；仅在匹配成功时执行 `run`。过滤器和脚本的标准输出与标准错误不会被转发，失败信息写入监听进程的标准错误。脚本默认超时时间为 30 秒，可配置为 1–600 秒。规则按顺序执行，脚本执行失败不会自动重试。
 

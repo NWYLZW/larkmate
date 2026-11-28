@@ -17,10 +17,11 @@ import { Calendar } from '../src/calendar.js';
 import { GroupManagement, groupSettingsSchema } from '../src/group-management.js';
 import { listen } from '../src/listen.js';
 import { createRuleOutput, loadListenRules, startListenService } from '../src/listen-modes.js';
+import { createNameResolver } from '../src/listen-names.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const program = new Command();
-program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.18');
+program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.19');
 program.option('--credentials-file <path>', 'read LarkMate credentials.json');
 program.option('--broker <path>', 'use a restricted local broker socket (or LARKMATE_BROKER)');
 program.option('--broker-token-file <path>', 'read the agent token (or LARKMATE_BROKER_TOKEN_FILE)');
@@ -155,7 +156,7 @@ program.command('listen-service').description('Serve messages on a private Unix 
     if (configuredBroker() || configuredBrokerToken() || configuredDelegate()) throw new FeishuError('UNSUPPORTED_MODE', 'Message listening is not available through broker or OS delegation.');
     if (o.all && o.chat.length) throw new FeishuError('INVALID_ARGUMENT', 'Use --all or --chat, not both.');
     const gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})}), self=await gateway.authenticate();
-    const service = await startListenService(o.socket,{selfId:self.id}), controller = new AbortController(), stop = () => controller.abort();
+    const service = await startListenService(o.socket,{selfId:self.id,resolveNames:createNameResolver(gateway,self.id)}), controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await listen({ gateway,chatIds:o.chat,output:service.output,signal:controller.signal }); }
     finally { await service.close(); process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop); }
@@ -165,7 +166,7 @@ program.command('listen-run').description('Run configured scripts for matching n
   .action(async o => {
     if (configuredBroker() || configuredBrokerToken() || configuredDelegate()) throw new FeishuError('UNSUPPORTED_MODE', 'Message listening is not available through broker or OS delegation.');
     const config=await loadListenRules(o.rules), gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})}), self=await gateway.authenticate();
-    const sink=createRuleOutput({...config,selfId:self.id}), controller=new AbortController(), stop=()=>controller.abort();
+    const sink=createRuleOutput({...config,selfId:self.id,resolveNames:createNameResolver(gateway,self.id)}), controller=new AbortController(), stop=()=>controller.abort();
     process.once('SIGINT',stop);process.once('SIGTERM',stop);
     try { await listen({ gateway,chatIds:config.chatIds,output:sink,signal:controller.signal }); }
     finally { await new Promise(resolve=>sink.end(resolve)); process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop); }

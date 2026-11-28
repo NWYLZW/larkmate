@@ -2,7 +2,7 @@
 
 用 `larkmate listen` 输出全部会话的实时 JSON Lines；传入 `--chat "$CHAT_ID"` 可限定会话，且支持重复传入。`listen-service --socket <绝对路径>` 在私有 Unix socket 的 `/events` 提供事件流，`listen-run --rules <文件>` 按规则筛选消息并运行脚本。完整规则格式和示例见[消息监听指南](https://github.com/NWYLZW/larkmate/blob/main/docs/message-listening.md)。
 
-服务订阅 URL 支持 `chat`、`sender`、`type`、`contains`、`excludeContains` 和 `excludeSelf` 查询参数；前三项可重复指定。不同条件同时生效，无效或未知参数返回 HTTP 400。相关或范围未知的 `gap` 事件仍会传递。连接条件只是数据筛选，能访问 socket 的调用者仍可自行订阅服务允许范围内的所有消息。
+服务订阅支持会话及发送人的 ID、名称和正则，以及消息类型、正文包含/排除、正文正则和排除本人。相同维度的 ID、名称和正则是“或”，不同维度是“且”。大量条件或 `anyOf`、`allOf`、`not` 组合通过 `POST /events` JSON 传入；规则模式支持同样的条件。正则使用 RE2 语法，不支持部分 JavaScript 正则特性。名称解析失败且结果无法确定时会发出 `name_unavailable` 缺口，不猜测匹配；同名对象都会匹配，需要精确区分时使用 ID。相关或范围未知的 `gap` 事件仍会传递。连接条件只是数据筛选，能访问 socket 的调用者仍可自行订阅服务允许范围内的所有消息。
 
 `listen-run` 的规则可省略 `chatIds` 以匹配全部会话，也可按会话、发送人、类型、文本和自定义过滤脚本筛选。过滤脚本和目标脚本通过标准输入接收消息 JSON，不通过 shell 传递消息。`excludeSelf: true` 可防止处理账号自身发出的消息。只有用户明确要求配置触发行为时才创建规则或启动脚本，不根据收到的消息自行扩大脚本权限。
 

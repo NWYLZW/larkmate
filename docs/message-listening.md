@@ -16,7 +16,29 @@ larkmate listen-service --socket "$HOME/.larkmate/events/messages.sock"
 curl -N --unix-socket "$HOME/.larkmate/events/messages.sock" http://localhost/events
 ```
 
-socket 为 `0600`，父目录必须归当前用户所有且不能被其他用户写入。所有连接者接收服务配置范围内的消息；订阅者不在线时不保存事件。也可用 `larkmate listen` 直接向标准输出流式输出，不启动服务；该命令同样支持 `--chat` 限定会话。
+订阅时可以通过查询参数为每个连接独立设置过滤条件：
+
+| 参数 | 作用 |
+| --- | --- |
+| `chat` | 会话 ID，可重复传入 |
+| `sender` | 发送人 ID，可重复传入 |
+| `type` | 消息类型数字，可重复传入；`4` 表示文本 |
+| `contains` | 正文包含指定文本 |
+| `excludeContains` | 正文不包含指定文本 |
+| `excludeSelf` | 设为 `true` 时排除当前账号发出的消息 |
+
+同一参数多次出现时，满足其一即可；不同参数之间须同时满足。文本匹配区分大小写。示例：
+
+```sh
+curl -N -G --unix-socket "$HOME/.larkmate/events/messages.sock" \
+  --data-urlencode "chat=$CHAT_ID" --data-urlencode 'type=4' \
+  --data-urlencode 'contains=需要处理' --data-urlencode 'excludeSelf=true' \
+  http://localhost/events
+```
+
+条件格式错误或包含未知参数时，服务返回 HTTP 400。与订阅相关或范围未知的 `gap` 事件仍会发送；启动服务时通过 `--chat` 指定的范围始终生效，订阅过滤无法扩大该范围。自定义过滤脚本用于下述规则模式，订阅连接不执行脚本。
+
+socket 为 `0600`，父目录必须归当前用户所有且不能被其他用户写入。订阅过滤仅用于筛选事件，并非权限控制：能访问 socket 的连接者可以自行设置过滤条件，或订阅服务配置范围内的全部消息。订阅者不在线时不保存事件。也可用 `larkmate listen` 直接向标准输出流式输出，不启动服务；该命令同样支持 `--chat` 限定会话。
 
 ## 规则与脚本
 

@@ -37,3 +37,46 @@ test('local event service uses a private socket and cleans it up', async t=>{
  try{assert.equal((await stat(socket)).mode&0o077,0);await assert.rejects(startListenService(socket),{code:'LISTEN_SOCKET_EXISTS'});const response=await new Promise((resolve,reject)=>{let r=http.get({socketPath:socket,path:'/events'},resolve);r.on('error',reject)});let received=once(response,'data');service.output.write('{"kind":"message"}\n');assert.equal((await received)[0].toString(),'{"kind":"message"}\n');response.destroy();}finally{await service.close()}
  await assert.rejects(stat(socket),{code:'ENOENT'});
 });
+
+test('each socket subscriber receives only events matching its own filters', async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'larkmate-filters-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const service=await startListenService(join(dir,'events.sock'),{selfId:'9'});let first,second;
+ const connect=path=>new Promise((resolve,reject)=>{const req=http.get({socketPath:service.path,path},resolve);req.on('error',reject)});
+ try{
+  first=await connect('/events?chat=123&sender=7&type=4&contains=go&excludeContains=skip&excludeSelf=true');
+  second=await connect('/events?chat=456&chat=789');
+  assert.equal(first.statusCode,200);assert.equal(second.statusCode,200);
+  const readUntilGap=res=>new Promise((resolve,reject)=>{let buffer='',items=[];res.on('error',reject);res.on('data',chunk=>{buffer+=chunk;let lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){const e=JSON.parse(line);items.push(e);if(e.reason==='global_coverage_unknown')resolve(items)}})});
+  const a=readUntilGap(first),b=readUntilGap(second);
+  for(const event of [
+   {kind:'message',chatId:'123',senderId:'7',type:4,text:'go'},
+   {kind:'message',chatId:'123',senderId:'7',type:4,text:'go skip'},
+   {kind:'message',chatId:'123',senderId:'9',type:4,text:'go'},
+   {kind:'message',chatId:'123',senderId:'7',type:5,text:'go'},
+   {kind:'message',chatId:'456',senderId:'7',type:4,text:'other'},
+   {kind:'message',chatId:'789',senderId:'7',type:4,text:'other'},
+   {kind:'gap',chatId:'456',reason:'backfill_failed'},
+   {kind:'gap',reason:'global_coverage_unknown'},
+  ]) service.output.write(JSON.stringify(event)+'\n');
+  const [one,two]=await Promise.all([a,b]);
+  assert.deepEqual(one.filter(x=>x.kind==='message').map(x=>x.text),['go']);
+  assert.equal(one.some(x=>x.reason==='backfill_failed'),false);
+  assert.deepEqual(two.filter(x=>x.kind==='message').map(x=>x.chatId),['456','789']);
+  assert.equal(two.some(x=>x.reason==='backfill_failed'),true);
+  for(const path of ['/events?unknown=1','/events?chat=bad','/events?type=-1','/events?excludeSelf=maybe','/events?contains=a&contains=b']) {
+    const invalid=await connect(path); assert.equal(invalid.statusCode,400); invalid.resume();
+  }
+ }finally{first?.destroy();second?.destroy();await service.close()}
+});
+
+test('excludeSelf is enforced using the service account and requires a known identity', async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'larkmate-self-filter-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const noIdentity=await startListenService(join(dir,'no-identity.sock'));
+ const get=(service,path)=>new Promise((resolve,reject)=>{const req=http.get({socketPath:service.path,path},resolve);req.on('error',reject)});
+ try{const rejected=await get(noIdentity,'/events?excludeSelf=true');assert.equal(rejected.statusCode,400);rejected.resume()}finally{await noIdentity.close()}
+ const service=await startListenService(join(dir,'identity.sock'),{selfId:'9'});let response;
+ try{response=await get(service,'/events?excludeSelf=true');const received=new Promise(resolve=>{let buffer='',events=[];response.on('data',chunk=>{buffer+=chunk;let lines=buffer.split('\n');buffer=lines.pop();for(const line of lines){const event=JSON.parse(line);events.push(event);if(event.kind==='gap')resolve(events)}})});
+  for(const event of [{kind:'message',chatId:'123',senderId:'9',type:4},{kind:'message',chatId:'123',senderId:'7',type:4},{kind:'message',chatId:'123',senderId:null,type:4},{kind:'gap',reason:'global_coverage_unknown'}])service.output.write(JSON.stringify(event)+'\n');
+  const events=await received;assert.deepEqual(events.filter(x=>x.kind==='message').map(x=>x.senderId),['7']);
+ }finally{response?.destroy();await service.close()}
+});

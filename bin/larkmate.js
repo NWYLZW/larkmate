@@ -20,7 +20,7 @@ import { createRuleOutput, loadListenRules, startListenService } from '../src/li
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const program = new Command();
-program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.17');
+program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.18');
 program.option('--credentials-file <path>', 'read LarkMate credentials.json');
 program.option('--broker <path>', 'use a restricted local broker socket (or LARKMATE_BROKER)');
 program.option('--broker-token-file <path>', 'read the agent token (or LARKMATE_BROKER_TOKEN_FILE)');
@@ -154,9 +154,10 @@ program.command('listen-service').description('Serve messages on a private Unix 
   .action(async o => {
     if (configuredBroker() || configuredBrokerToken() || configuredDelegate()) throw new FeishuError('UNSUPPORTED_MODE', 'Message listening is not available through broker or OS delegation.');
     if (o.all && o.chat.length) throw new FeishuError('INVALID_ARGUMENT', 'Use --all or --chat, not both.');
-    const service = await startListenService(o.socket), controller = new AbortController(), stop = () => controller.abort();
+    const gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})}), self=await gateway.authenticate();
+    const service = await startListenService(o.socket,{selfId:self.id}), controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
-    try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await listen({ gateway:new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})}),chatIds:o.chat,output:service.output,signal:controller.signal }); }
+    try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await listen({ gateway,chatIds:o.chat,output:service.output,signal:controller.signal }); }
     finally { await service.close(); process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop); }
   });
 program.command('listen-run').description('Run configured scripts for matching new messages.')

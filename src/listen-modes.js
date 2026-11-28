@@ -50,6 +50,41 @@ function matches(rule,event,selfId) {
   return event.kind==='message'&&(!rule.chatIds.length||rule.chatIds.includes(event.chatId))&&(!rule.senderIds||rule.senderIds.includes(event.senderId))&&(!rule.types||rule.types.includes(event.type))
     &&(!rule.excludeSelf||(selfId&&event.senderId!==selfId))&&(rule.contains===undefined||(event.text||'').includes(rule.contains))&&(rule.excludeContains===undefined||!(event.text||'').includes(rule.excludeContains));
 }
+
+export function parseSubscriptionFilter(requestUrl, selfId) {
+  if (typeof requestUrl !== 'string' || requestUrl.length > 8192) throw new FeishuError('INVALID_FILTER', 'Invalid subscription URL.');
+  let url;
+  try { url = new URL(requestUrl, 'http://localhost'); } catch { throw new FeishuError('INVALID_FILTER', 'Invalid subscription URL.'); }
+  if (url.pathname !== '/events') throw new FeishuError('NOT_FOUND', 'Unknown endpoint.');
+  const params=url.searchParams, allowed=new Set(['chat','sender','type','contains','excludeContains','excludeSelf']);
+  for(const key of params.keys()) if(!allowed.has(key)) throw new FeishuError('INVALID_FILTER', 'Unknown subscription filter.');
+  const many = (name, validate) => {
+    const values=params.getAll(name);
+    if(values.length>100 || values.some(value=>!validate(value))) throw new FeishuError('INVALID_FILTER', `Invalid ${name} filter.`);
+    return [...new Set(values)];
+  };
+  const validId=value=>{try{requireInt64Id(value,'ID');return true}catch{return false}};
+  const chatIds=many('chat',validId), senderIds=many('sender',validId);
+  const types=many('type',value=>/^(0|[1-9]\d{0,9})$/.test(value)&&Number(value)<=2147483647).map(Number);
+  const scalar=name=>{const values=params.getAll(name);if(values.length>1)throw new FeishuError('INVALID_FILTER', `Duplicate ${name} filter.`);return values[0];};
+  const contains=scalar('contains'), excludeContains=scalar('excludeContains'), excludeSelf=scalar('excludeSelf');
+  for(const value of [contains,excludeContains])if(value!==undefined&&(!value||Buffer.byteLength(value)>4096))throw new FeishuError('INVALID_FILTER','Invalid text filter.');
+  if(excludeSelf!==undefined&&!['true','false'].includes(excludeSelf))throw new FeishuError('INVALID_FILTER','excludeSelf must be true or false.');
+  if(excludeSelf==='true'&&!validId(selfId))throw new FeishuError('INVALID_FILTER','The current user is unavailable.');
+  return {chatIds,senderIds,types,contains,excludeContains,excludeSelf:excludeSelf==='true'};
+}
+
+function subscriptionMatches(filter,event,selfId) {
+  if(!event || typeof event!=='object') return false;
+  // Gap/control events remain visible when their scope may affect the subscriber.
+  if(event.kind!=='message') return !event.chatId || !filter.chatIds.length || filter.chatIds.includes(event.chatId);
+  return (!filter.chatIds.length||filter.chatIds.includes(event.chatId))
+    && (!filter.senderIds.length||filter.senderIds.includes(event.senderId))
+    && (!filter.types.length||filter.types.includes(event.type))
+    && (!filter.excludeSelf||(typeof event.senderId==='string'&&event.senderId!==selfId))
+    && (filter.contains===undefined||(event.text||'').includes(filter.contains))
+    && (filter.excludeContains===undefined||!(event.text||'').includes(filter.excludeContains));
+}
 function runScript(config,event) {
   return new Promise(resolve=>{
     let child, settled=false, timer;
@@ -74,21 +109,24 @@ export function createRuleOutput({rules,selfId,log=process.stderr}) {
 }
 
 // Exposes the configured event stream, protected by the socket and parent directory permissions.
-export async function startListenService(socketPath) {
+export async function startListenService(socketPath, {selfId}={}) {
   if(typeof socketPath!=='string'||!isAbsolute(socketPath)||socketPath.endsWith('/'))throw new FeishuError('INVALID_ARGUMENT','Use an absolute socket path.');
   let parent;try{parent=await realpath(dirname(socketPath));}catch{throw new FeishuError('LISTEN_SOCKET_INVALID','The socket directory must exist.');}
   const st=await lstat(parent);if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o022))throw new FeishuError('LISTEN_SOCKET_INVALID','The socket directory must be owned by the user and not writable by others.');
   const path=join(parent,socketPath.slice(socketPath.lastIndexOf('/')+1));
   try{await lstat(path);throw new FeishuError('LISTEN_SOCKET_EXISTS','The socket path already exists.');}catch(e){if(e.code!=='ENOENT')throw e;}
-  const clients=new Set();
+  const clients=new Map();
   const server=http.createServer((req,res)=>{
-    if(req.method!=='GET'||req.url!=='/events'){res.writeHead(404);res.end();return;}
+    if(req.method!=='GET'){res.writeHead(404);res.end();return;}
+    let filter;
+    try { filter=parseSubscriptionFilter(req.url,selfId); }
+    catch(error) { const status=error.code==='NOT_FOUND'?404:400;res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({ok:false,error:{code:error.code||'INVALID_FILTER',message:error.message}}));return; }
     if(clients.size>=20){res.writeHead(503);res.end();return;}
-    res.writeHead(200,{'content-type':'application/x-ndjson','cache-control':'no-store','x-content-type-options':'nosniff'});res.flushHeaders();clients.add(res);res.on('close',()=>clients.delete(res));
+    res.writeHead(200,{'content-type':'application/x-ndjson','cache-control':'no-store','x-content-type-options':'nosniff'});res.flushHeaders();clients.set(res,filter);res.on('close',()=>clients.delete(res));
   });
   const oldMask=process.umask(0o077);
   try { await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve)}); } finally { process.umask(oldMask); }
   await chmod(path,0o600);const inode=(await lstat(path)).ino;
-  const output=new Writable({write(chunk,_encoding,callback){for(const client of clients){if(client.writableLength>1024*1024){client.destroy();continue;}client.write(chunk);}callback();}});
-  return {path,output,async close(){for(const c of clients)c.destroy();await new Promise(resolve=>server.close(resolve));try{const now=await lstat(path);if(now.ino===inode&&now.isSocket())await unlink(path);}catch(e){if(e.code!=='ENOENT')throw e;}}};
+  const output=new Writable({write(chunk,_encoding,callback){let event;try{event=JSON.parse(chunk.toString())}catch{callback(new FeishuError('INVALID_RESPONSE','Invalid listener event.'));return;}for(const [client,filter] of clients){if(!subscriptionMatches(filter,event,selfId))continue;if(client.writableLength>1024*1024){client.destroy();continue;}client.write(chunk);}callback();}});
+  return {path,output,async close(){for(const c of clients.keys())c.destroy();await new Promise(resolve=>server.close(resolve));try{const now=await lstat(path);if(now.ino===inode&&now.isSocket())await unlink(path);}catch(e){if(e.code!=='ENOENT')throw e;}}};
 }

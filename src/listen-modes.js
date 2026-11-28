@@ -6,6 +6,7 @@ import { open, lstat, realpath, chmod, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { FeishuError } from './errors.js';
 import { compileFilter, filterMatches, filterNeeds, queryFilter } from './listen-filter.js';
+import { loadAccessPolicy, lookupAccessKey, requestKey, eventAllowed, chatAllowed } from './access-policy.js';
 
 const obj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const only = (x, fields) => obj(x) && Object.keys(x).every(k => fields.includes(k));
@@ -88,8 +89,10 @@ export function createRuleOutput({rules,selfId,resolveNames,log=process.stderr})
 }
 
 // Exposes the configured event stream, protected by the socket and parent directory permissions.
-export async function startListenService(socketPath, {selfId,resolveNames}={}) {
+export async function startListenService(socketPath, {selfId,resolveNames,policyPath,socketMode=0o600}={}) {
   if(typeof socketPath!=='string'||!isAbsolute(socketPath)||socketPath.endsWith('/'))throw new FeishuError('INVALID_ARGUMENT','Use an absolute socket path.');
+  if(![0o600,0o660].includes(socketMode)||(socketMode!==0o600&&!policyPath))throw new FeishuError('INVALID_ARGUMENT','A shared socket requires an API key policy.');
+  if(policyPath)await loadAccessPolicy(policyPath);
   let parent;try{parent=await realpath(dirname(socketPath));}catch{throw new FeishuError('LISTEN_SOCKET_INVALID','The socket directory must exist.');}
   const st=await lstat(parent);if(!st.isDirectory()||st.uid!==process.getuid?.()||(st.mode&0o022))throw new FeishuError('LISTEN_SOCKET_INVALID','The socket directory must be owned by the user and not writable by others.');
   const path=join(parent,socketPath.slice(socketPath.lastIndexOf('/')+1));
@@ -97,6 +100,11 @@ export async function startListenService(socketPath, {selfId,resolveNames}={}) {
   const clients=new Map();
   const server=http.createServer(async(req,res)=>{
     if(!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
+    let keyHash=null;
+    if(policyPath){
+      try{const key=lookupAccessKey(await loadAccessPolicy(policyPath),requestKey(req));if(!key)throw new FeishuError('API_KEY_INVALID','A valid API key is required.');if(!key.events){res.writeHead(403);res.end();return;}keyHash=key.sha256;}
+      catch(error){const status=error.code==='API_KEY_INVALID'?401:503;res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({ok:false,error:{code:status===401?'API_KEY_INVALID':'ACCESS_POLICY_UNAVAILABLE',message:status===401?'A valid API key is required.':'The API key access policy is unavailable.'}}));return;}
+    }
     let filter;
     try {
       if(req.method==='GET') filter=parseSubscriptionFilter(req.url,selfId);
@@ -112,30 +120,41 @@ export async function startListenService(socketPath, {selfId,resolveNames}={}) {
       if((needs.chat||needs.sender)&&typeof resolveNames!=='function')throw new FeishuError('INVALID_FILTER','Name lookup is unavailable.');
     }
     catch(error) { const status=error.code==='NOT_FOUND'?404:400;res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({ok:false,error:{code:error.code||'INVALID_FILTER',message:error.message}}));return; }
-    res.writeHead(200,{'content-type':'application/x-ndjson','cache-control':'no-store','x-content-type-options':'nosniff'});res.flushHeaders();clients.set(res,{filter,needs:filterNeeds(filter)});res.on('close',()=>clients.delete(res));
+    res.writeHead(200,{'content-type':'application/x-ndjson','cache-control':'no-store','x-content-type-options':'nosniff'});res.flushHeaders();clients.set(res,{filter,needs:filterNeeds(filter),keyHash});res.on('close',()=>clients.delete(res));
   });
   const oldMask=process.umask(0o077);
   try { await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve)}); } finally { process.umask(oldMask); }
-  await chmod(path,0o600);const inode=(await lstat(path)).ino;
+  await chmod(path,socketMode);const inode=(await lstat(path)).ino;
   const output=new Writable({write(chunk,_encoding,callback){(async()=>{
     let event;try{event=JSON.parse(chunk.toString())}catch{throw new FeishuError('INVALID_RESPONSE','Invalid listener event.')}
-    const snapshot=[...clients];
+    let policy=null;if(policyPath){try{policy=await loadAccessPolicy(policyPath)}catch{for(const client of clients.keys())client.destroy();return;}}
+    const snapshot=[];
+    for(const [client,entry] of clients){
+      if(policyPath){const key=lookupAccessKey(policy,entry.keyHash,{hashed:true});if(!key?.events){client.destroy();continue;}
+        if(event.kind==='message'&&!eventAllowed(key.events,event))continue;
+        if(event.kind==='gap'&&event.chatId&&!chatAllowed(key.events,event.chatId))continue;
+        if(!['message','gap'].includes(event.kind))continue;
+      }
+      snapshot.push([client,entry]);
+    }
     const deliver=(client,filter,value)=>{
       if(!clients.has(client))return;
       if(client.writableLength>1024*1024){client.destroy();return;}
       const matched=subscriptionMatches(filter,value,selfId);
       if(matched===null)client.write(`${JSON.stringify({kind:'gap',chatId:value.chatId,reason:filterNeeds(filter).text&&value.textIncomplete?'filter_input_unavailable':'name_unavailable'})}\n`);
-      else if(matched)client.write(`${JSON.stringify(value)}\n`);
+      else if(matched)client.write(`${JSON.stringify(policyPath&&value.kind==='gap'?{kind:'gap',reason:value.reason}:value)}\n`);
     };
     // Resolve names only when an existing subscriber cannot decide from IDs and other fields.
     const deferred=[];
-    for(const [client,{filter,needs:n}] of snapshot){
-      if(event.kind==='message'&&(n.chat||n.sender)&&subscriptionMatches(filter,event,selfId)===null)deferred.push([client,{filter,needs:n}]);
+    for(const [client,entry] of snapshot){
+      const {filter,needs:n}=entry;
+      if(event.kind==='message'&&(n.chat||n.sender)&&subscriptionMatches(filter,event,selfId)===null)deferred.push([client,entry]);
       else deliver(client,filter,event);
     }
     const needs={chat:false,sender:false};for(const [, {needs:n}] of deferred){needs.chat ||= n.chat;needs.sender ||= n.sender;}
     if(needs.chat||needs.sender){let names={};try{names=await resolveNames?.(event,needs)||{}}catch{}event={...event,...names};}
-    for(const [client,{filter}] of deferred)deliver(client,filter,event);
+    if(policyPath&&deferred.length){try{policy=await loadAccessPolicy(policyPath)}catch{for(const [client] of deferred)client.destroy();return;}}
+    for(const [client,{filter,keyHash}] of deferred){if(policyPath){const key=lookupAccessKey(policy,keyHash,{hashed:true});if(!key?.events){client.destroy();continue;}if(!eventAllowed(key.events,event))continue;}deliver(client,filter,event);}
   })().then(()=>callback(),callback)}});
   return {path,output,async close(){for(const c of clients.keys())c.destroy();await new Promise(resolve=>server.close(resolve));try{const now=await lstat(path);if(now.ino===inode&&now.isSocket())await unlink(path);}catch(e){if(e.code!=='ENOENT')throw e;}}};
 }

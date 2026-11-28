@@ -8,7 +8,7 @@ import { Minutes, formatTranscript } from '../src/minutes.js';
 import { writeFile, readFile } from 'node:fs/promises';
 import { FeishuError } from '../src/errors.js';
 import { exportMessages } from '../src/export-messages.js';
-import { brokerCall, brokerCommands, brokerProxy, createBrokerToken, loadBrokerToken, loadPolicy, startBroker } from '../src/agent-broker.js';
+import { apiCommands, brokerCall, brokerCommands, brokerProxy, createBrokerToken, loadBrokerToken, loadPolicy, startBroker } from '../src/agent-broker.js';
 import { callOsDelegate, osDelegateProxy } from '../src/os-delegate-client.js';
 import { SidebarFilters } from '../src/sidebar-filters.js';
 import { FeedGroups } from '../src/feed-groups.js';
@@ -18,10 +18,12 @@ import { GroupManagement, groupSettingsSchema } from '../src/group-management.js
 import { listen } from '../src/listen.js';
 import { createRuleOutput, loadListenRules, startListenService } from '../src/listen-modes.js';
 import { createNameResolver } from '../src/listen-names.js';
+import { createApiKey } from '../src/access-policy.js';
+import { startApiService } from '../src/api-service.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const program = new Command();
-program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.19');
+program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.20');
 program.option('--credentials-file <path>', 'read LarkMate credentials.json');
 program.option('--broker <path>', 'use a restricted local broker socket (or LARKMATE_BROKER)');
 program.option('--broker-token-file <path>', 'read the agent token (or LARKMATE_BROKER_TOKEN_FILE)');
@@ -81,6 +83,10 @@ async function groups() { const remote = proxy('groups'); return remote || new G
 async function calendar() { const remote = proxy('calendar'); return remote || new Calendar(new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) })); }
 async function feeds() { const remote = proxy('feeds'); return remote || new FeedGroups(new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) })); }
 async function tasks() { const remote = proxy('tasks'); return remote || new Tasks(new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) })); }
+function servicesFactory() {
+  let promise;
+  return () => promise ||= (async()=>{const gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})});return {client:new LarkMateClient(gateway),controls:new SessionControls(gateway),minutes:new Minutes(gateway),sidebar:new SidebarFilters(gateway),feeds:new FeedGroups(gateway),tasks:new Tasks(gateway),calendar:new Calendar(gateway),groups:new GroupManagement(gateway)};})().catch(error=>{promise=undefined;throw error;});
+}
 async function readJson(path, fallback) {
   if (!path) return fallback;
   let data; try { data = path === '-' ? await new Promise((resolve, reject) => { let text = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', x => { text += x; if (text.length > 1048576) reject(new Error()); }); process.stdin.on('end', () => resolve(text)); process.stdin.on('error', reject); }) : await readFile(path, 'utf8');
@@ -90,6 +96,21 @@ async function readJson(path, fallback) {
 
 program.command('broker-commands').description('List operations supported by the agent broker and their scopes.')
   .action(() => output({ items: brokerCommands() }));
+program.command('api-commands').description('List API commands, services, methods and scopes.')
+  .action(() => output({ items: apiCommands() }));
+program.command('api-key-create').description('Create a private API key and print its SHA-256 policy value.')
+  .requiredOption('--output <path>', 'absolute path for a new private key file')
+  .action(async o=>output({status:'created',...await createApiKey(o.output)}));
+program.command('api-service').description('Start the API service with API-key permissions.')
+  .requiredOption('--policy <path>','absolute protected API key policy path').option('--host <address>','IP address or localhost','127.0.0.1').option('--port <number>','port (0 chooses a free port)','0')
+  .option('--tls-cert <path>','TLS certificate path').option('--tls-key <path>','protected TLS private key path')
+  .action(async o=>{
+    if(configuredBroker()||configuredBrokerToken()||configuredDelegate())throw new FeishuError('INVALID_ARGUMENT','Start the API service directly.');
+    if(!/^\d+$/.test(o.port))throw new FeishuError('INVALID_ARGUMENT','Port must be a number.');
+    const service=await startApiService({host:o.host,port:Number(o.port),policyPath:o.policy,getServices:servicesFactory(),tlsCert:o.tlsCert,tlsKey:o.tlsKey});
+    output({status:'listening',host:service.host,port:service.port,tls:service.tls});
+    let closing=false;const stop=async()=>{if(closing)return;closing=true;try{await service.close()}finally{process.exit(0)}};process.once('SIGINT',stop);process.once('SIGTERM',stop);
+  });
 
 program.command('delegate-commands').description('List operations supported by OS-user delegation and their scopes.')
   .action(() => output({ items: brokerCommands() }));
@@ -152,11 +173,13 @@ program.command('listen').description('Stream new messages as JSON lines; defaul
   });
 program.command('listen-service').description('Serve messages on a private Unix socket; defaults to all chats.')
   .option('--chat <id>', 'restrict to a numeric chat ID; repeatable', collect, []).option('--all', 'listen to all chats').requiredOption('--socket <path>', 'absolute Unix socket path')
+  .option('--policy <path>','absolute protected API key policy path').option('--socket-mode <mode>','0600 or 0660 (0660 requires a key policy)','0600')
   .action(async o => {
     if (configuredBroker() || configuredBrokerToken() || configuredDelegate()) throw new FeishuError('UNSUPPORTED_MODE', 'Message listening is not available through broker or OS delegation.');
     if (o.all && o.chat.length) throw new FeishuError('INVALID_ARGUMENT', 'Use --all or --chat, not both.');
     const gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})}), self=await gateway.authenticate();
-    const service = await startListenService(o.socket,{selfId:self.id,resolveNames:createNameResolver(gateway,self.id)}), controller = new AbortController(), stop = () => controller.abort();
+    if(!['0600','0660'].includes(o.socketMode))throw new FeishuError('INVALID_ARGUMENT','Socket mode must be 0600 or 0660.');
+    const service = await startListenService(o.socket,{selfId:self.id,resolveNames:createNameResolver(gateway,self.id),policyPath:o.policy,socketMode:parseInt(o.socketMode,8)}), controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await listen({ gateway,chatIds:o.chat,output:service.output,signal:controller.signal }); }
     finally { await service.close(); process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop); }

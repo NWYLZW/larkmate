@@ -75,6 +75,9 @@ export function brokerCommands() {
       : ['allChats', 'labelTrue', 'labelFalse', 'reactionAdd', 'reactionRemove'].includes(scope) ? 'global-and-all-chats'
         : scope === 'minute' ? 'minute' : 'chat', mutating: writes.has(command) }));
 }
+export function apiCommands() {
+  return brokerCommands().map(item=>({ ...item, service:routes[item.command][0], method:routes[item.command][1] }));
+}
 
 const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const only = (value, keys) => object(value) && Object.keys(value).every(k => keys.includes(k));

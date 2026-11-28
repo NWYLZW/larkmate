@@ -58,6 +58,7 @@ npx --registry=https://registry.npmjs.org/ skills add NWYLZW/larkmate --skill la
   - [x] 给消息添加和取消表情回应
   - [x] 获取消息链接
   - [x] 全局或按会话监听新消息，支持名称、正则、组合过滤和规则触发脚本
+  - [x] 按 API key 限定消息服务的订阅范围
 - 群聊
   - [x] 查询群信息、成员、管理员和入退群记录
   - [x] 修改群名称、描述、头像和本人群昵称
@@ -89,4 +90,4 @@ npx --registry=https://registry.npmjs.org/ skills add NWYLZW/larkmate --skill la
 
 具体用法和能力边界见 [LarkMate Skill](skills/larkmate/SKILL.md)。
 
-如需将部分能力交给其他 Agent，可使用 [系统用户权限委托](docs/os-delegation.md)或 [本地代理](docs/agent-broker.md)。
+如需将部分能力交给其他 Agent，可使用 [API 服务与 API key 授权](docs/api-service.md)、[系统用户权限委托](docs/os-delegation.md)或 [本地代理](docs/agent-broker.md)。

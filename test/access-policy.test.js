@@ -121,3 +121,26 @@ test('event key bound to a different account cannot subscribe or continue receiv
   service.output.write(JSON.stringify({kind:'message',chatId:'123',senderId:'7',type:4,text:'not delivered'})+'\n');await closed;
  }finally{a?.destroy();await service.close()}
 });
+
+test('listener activates credentials only after authorization and releases them after idle',async t=>{
+ const f=await fixture(t);let starts=0,stops=0;
+ const service=await startListenService(join(f.dir,'lazy.sock'),{policyPath:f.path,onStart:async()=>{starts++;await new Promise(r=>setTimeout(r,10));return {selfId:'9'}},onIdle:()=>{stops++}});let first,second;
+ try{
+  const bad=await subscribe(service.path,'x'.repeat(43));assert.equal(bad.statusCode,401);bad.resume();assert.equal(starts,0);
+  const wrong=await subscribe(service.path,f.aKey,'/other');assert.equal(wrong.statusCode,404);wrong.resume();assert.equal(starts,0);
+  first=await subscribe(service.path,f.aKey);assert.equal(first.statusCode,200);assert.equal(starts,1);
+  second=await subscribe(service.path,f.aKey);assert.equal(second.statusCode,200);assert.equal(starts,1);
+  first.destroy();first=null;await new Promise(r=>setTimeout(r,25));assert.equal(stops,0);
+  second.destroy();second=null;for(let n=0;n<50&&!stops;n++)await new Promise(r=>setTimeout(r,10));assert.equal(stops,1);
+  first=await subscribe(service.path,f.aKey);assert.equal(first.statusCode,200);assert.equal(starts,2);
+  first.on('error',()=>{});const closed=new Promise(resolve=>first.once('close',resolve));f.raw.keys=f.raw.keys.filter(x=>x.name!=='a');await writeFile(f.path,JSON.stringify(f.raw));
+  await closed;for(let n=0;n<50&&stops<2;n++)await new Promise(r=>setTimeout(r,10));assert.equal(stops,2);
+ }finally{first?.destroy();second?.destroy();await service.close()}
+});
+
+test('a key revoked during listener activation cannot subscribe',async t=>{
+ const f=await fixture(t);let release,started,stops=0;const began=new Promise(r=>{started=r});
+ const service=await startListenService(join(f.dir,'race.sock'),{policyPath:f.path,onStart:async()=>{started();await new Promise(r=>{release=r});return {selfId:'9'}},onIdle:()=>{stops++}});
+ try{const pending=subscribe(service.path,f.aKey);await began;f.raw.keys=f.raw.keys.filter(x=>x.name!=='a');await writeFile(f.path,JSON.stringify(f.raw));release();const response=await pending;assert.equal(response.statusCode,403);response.resume();assert.equal(stops,1);}
+ finally{await service.close()}
+});

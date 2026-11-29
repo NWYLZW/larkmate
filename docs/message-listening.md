@@ -12,6 +12,8 @@ larkmate listen-service --socket "$HOME/.larkmate/events/messages.sock"
 
 默认监听全部会话；传入 `--chat "$CHAT_ID"` 可限制范围，并可重复指定。也可用 `--all` 显式表示全局监听。其他本机程序通过 Unix socket 订阅 JSON Lines：
 
+消息服务在订阅通过授权后读取 Cookie 并连接飞书，并在最后一个订阅断开时停止监听。无订阅期间的消息不会被收取，后续重新订阅也无法保证补回该时段内的消息。
+
 ```sh
 curl -N --unix-socket "$HOME/.larkmate/events/messages.sock" http://localhost/events
 ```

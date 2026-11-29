@@ -121,3 +121,12 @@ test('global backfill continues when one previously seen chat is unavailable', a
   assert.equal(events.some(x=>x.chatId==='123'&&x.reason==='backfill_failed'),true);
   assert.equal(events.some(x=>x.chatId==='456'&&x.text==='other recovered'),true);
 });
+
+test('an aborted listener does not open a socket after delayed ticket acquisition',async()=>{
+ const g=await gateway(),controller=new AbortController(),output=new PassThrough(),logs=new PassThrough();let release,started,sockets=0;
+ const began=new Promise(resolve=>{started=resolve}),original=g.request;
+ g.request=async url=>{if(url.includes('frontier_ticket')){started();await new Promise(resolve=>{release=resolve});}return original(url)};
+ class MockSocket{constructor(){sockets++}}
+ const result=listen({gateway:g,output,log:logs,signal:controller.signal,WebSocketImpl:MockSocket});
+ await began;controller.abort();release();await result;assert.equal(sockets,0);
+});

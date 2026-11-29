@@ -118,6 +118,7 @@ export async function listen({ gateway, chatIds = [], output = process.stdout, l
     let socket, heartbeat, pending = Promise.resolve(), connected = false, failure = null, reported = false;
     try {
       const url = await connectionUrl(gateway);
+      if (signal?.aborted) break;
       socket = new WebSocketImpl(url); socket.binaryType = 'arraybuffer';
       await new Promise((resolve,reject) => {
         const cleanup = () => { clearTimeout(timeout); signal?.removeEventListener('abort',abort); };
@@ -128,6 +129,7 @@ export async function listen({ gateway, chatIds = [], output = process.stdout, l
         socket.addEventListener('close',()=>{cleanup();reject(new FeishuError('LISTEN_CONNECT_FAILED','Feishu closed the message connection.'));},{once:true});
         signal?.addEventListener('abort',abort,{once:true});
       });
+      if (signal?.aborted) { socket.close(); break; }
       connected = true; attempt = 0;
       const closed = new Promise(resolve => socket.addEventListener('close',resolve,{once:true}));
       const stop = () => socket.close(); signal?.addEventListener('abort',stop,{once:true});

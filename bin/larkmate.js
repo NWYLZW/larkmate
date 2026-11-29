@@ -25,7 +25,7 @@ import { startApiService } from '../src/api-service.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const program = new Command();
-program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.21');
+program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.22');
 program.option('--credentials-file <path>', 'read LarkMate credentials.json');
 program.option('--broker <path>', 'use a restricted local broker socket (or LARKMATE_BROKER)');
 program.option('--broker-token-file <path>', 'read the agent token (or LARKMATE_BROKER_TOKEN_FILE)');
@@ -86,10 +86,11 @@ async function calendar() { const remote = proxy('calendar'); return remote || n
 async function feeds() { const remote = proxy('feeds'); return remote || new FeedGroups(new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) })); }
 async function tasks() { const remote = proxy('tasks'); return remote || new Tasks(new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) })); }
 function servicesFactory() {
-  let promise;
-  const make=async file=>{const gateway=new Gateway({cookie:file?await loadProtectedCookie(file):await loadCookie({file:program.opts().credentialsFile})});return {client:new LarkMateClient(gateway),controls:new SessionControls(gateway),minutes:new Minutes(gateway),sidebar:new SidebarFilters(gateway),feeds:new FeedGroups(gateway),tasks:new Tasks(gateway),calendar:new Calendar(gateway),groups:new GroupManagement(gateway)};};
-  return file=>file?make(file):(promise ||= make(null).catch(error=>{promise=undefined;throw error;}));
+  const make=async file=>{const gateway=new Gateway({cookie:await loadProtectedCookie(file||serviceAccountFile())});return {client:new LarkMateClient(gateway),controls:new SessionControls(gateway),minutes:new Minutes(gateway),sidebar:new SidebarFilters(gateway),feeds:new FeedGroups(gateway),tasks:new Tasks(gateway),calendar:new Calendar(gateway),groups:new GroupManagement(gateway)};};
+  return file=>make(file);
 }
+function serviceAccountFile(){return resolve(program.opts().credentialsFile||join(process.env.LARKMATE_HOME||join(homedir(),'.larkmate'),'credentials.json'));}
+function requireFileCredentials(){if(process.env.LARKMATE_COOKIE)throw new FeishuError('INVALID_ARGUMENT','Services require a protected credentials file; remove LARKMATE_COOKIE from the service environment.');}
 async function readJson(path, fallback) {
   if (!path) return fallback;
   let data; try { data = path === '-' ? await new Promise((resolve, reject) => { let text = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', x => { text += x; if (text.length > 1048576) reject(new Error()); }); process.stdin.on('end', () => resolve(text)); process.stdin.on('error', reject); }) : await readFile(path, 'utf8');
@@ -109,6 +110,7 @@ program.command('api-service').description('Start the API service with API-key p
   .option('--tls-cert <path>','TLS certificate path').option('--tls-key <path>','protected TLS private key path')
   .action(async o=>{
     if(configuredBroker()||configuredBrokerToken()||configuredDelegate())throw new FeishuError('INVALID_ARGUMENT','Start the API service directly.');
+    requireFileCredentials();
     if(!/^\d+$/.test(o.port))throw new FeishuError('INVALID_ARGUMENT','Port must be a number.');
     const service=await startApiService({host:o.host,port:Number(o.port),policyPath:o.policy,getServices:servicesFactory(),tlsCert:o.tlsCert,tlsKey:o.tlsKey});
     output({status:'listening',host:service.host,port:service.port,tls:service.tls});
@@ -135,13 +137,13 @@ program.command('broker-serve').description('Start a restricted local agent brok
   .requiredOption('--token-file <path>', 'absolute owner-controlled agent token file')
   .action(async o => {
     if (configuredBroker() || configuredDelegate()) throw new FeishuError('INVALID_ARGUMENT', 'Start the broker directly, without a broker or OS delegate.');
+    requireFileCredentials();
     const policy = await loadPolicy(o.policy);
     const token = await loadBrokerToken(o.tokenFile, { owner: true });
-    let promise;
-    const getServices = () => promise ||= (async () => {
-      const gateway = new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) });
+    const getServices = async () => {
+      const gateway = new Gateway({ cookie: await loadProtectedCookie(serviceAccountFile()) });
       return { client: new LarkMateClient(gateway), controls: new SessionControls(gateway), minutes: new Minutes(gateway), sidebar: new SidebarFilters(gateway), feeds: new FeedGroups(gateway), tasks: new Tasks(gateway), calendar: new Calendar(gateway), groups: new GroupManagement(gateway) };
-    })().catch(error => { promise = undefined; throw error; });
+    };
     const broker = await startBroker({ socketPath: o.socket, policy, token, getServices });
     output({ status: 'listening', socket: broker.socketPath });
     let closing = false;
@@ -180,14 +182,26 @@ program.command('listen-service').description('Serve messages on a private Unix 
   .action(async o => {
     if (configuredBroker() || configuredBrokerToken() || configuredDelegate()) throw new FeishuError('UNSUPPORTED_MODE', 'Message listening is not available through broker or OS delegation.');
     if (o.all && o.chat.length) throw new FeishuError('INVALID_ARGUMENT', 'Use --all or --chat, not both.');
+    requireFileCredentials();
     const selected=program.opts().credentialsFile;
-    const defaultAccountFile=process.env.LARKMATE_COOKIE?null:resolve(join(process.env.LARKMATE_HOME||join(homedir(),'.larkmate'),'credentials.json'));
+    const defaultAccountFile=resolve(join(process.env.LARKMATE_HOME||join(homedir(),'.larkmate'),'credentials.json'));
     const accountFile=selected?resolve(selected):defaultAccountFile;
-    const gateway=new Gateway({cookie:accountFile&&o.policy?await loadProtectedCookie(accountFile):await loadCookie({file:selected})}), self=await gateway.authenticate();
     if(!['0600','0660'].includes(o.socketMode))throw new FeishuError('INVALID_ARGUMENT','Socket mode must be 0600 or 0660.');
-    const service = await startListenService(o.socket,{selfId:self.id,resolveNames:createNameResolver(gateway,self.id),policyPath:o.policy,socketMode:parseInt(o.socketMode,8),credentialsFile:accountFile,defaultCredentialsFile:defaultAccountFile}), controller = new AbortController(), stop = () => controller.abort();
+    let service,active;
+    const onStart=async()=>{
+      const controller=new AbortController();active=controller;
+      try{
+        const gateway=new Gateway({cookie:await loadProtectedCookie(accountFile)}),self=await gateway.authenticate();
+        if(controller.signal.aborted)throw new FeishuError('LISTEN_STOPPED','Listener stopped.');
+        listen({gateway,chatIds:o.chat,output:service.output,signal:controller.signal}).catch(error=>{if(!controller.signal.aborted)service.output.write(JSON.stringify({kind:'gap',reason:'listener_failed',code:error.code||'LISTEN_FAILED'})+'\n');});
+        return {selfId:self.id,resolveNames:createNameResolver(gateway,self.id)};
+      }catch(error){controller.abort();if(active===controller)active=null;throw error;}
+    };
+    const onIdle=()=>{active?.abort();active=null;};
+    service = await startListenService(o.socket,{policyPath:o.policy,socketMode:parseInt(o.socketMode,8),credentialsFile:accountFile,defaultCredentialsFile:defaultAccountFile,onStart,onIdle});
+    let finish;const stopped=new Promise(resolve=>{finish=resolve});const stop=()=>finish();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
-    try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await listen({ gateway,chatIds:o.chat,output:service.output,signal:controller.signal }); }
+    try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await stopped; }
     finally { await service.close(); process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop); }
   });
 program.command('listen-run').description('Run configured scripts for matching new messages.')

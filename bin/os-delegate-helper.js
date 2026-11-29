@@ -2,7 +2,7 @@
 // The policy location is fixed relative to this protected installation, never to caller input.
 import { fileURLToPath } from 'node:url';
 import { loadDelegateConfig, serveOne } from '../src/os-delegate.js';
-import { loadCookie, loadProtectedCookie } from '../src/credentials.js';
+import { loadProtectedCookie } from '../src/credentials.js';
 import { Gateway } from '../src/gateway.js';
 import { LarkMateClient } from '../src/client.js';
 import { SessionControls } from '../src/session-controls.js';
@@ -22,7 +22,7 @@ try {
   if (!profile) throw new FeishuError('POLICY_DENIED', 'This operating-system user has no delegation profile.');
   let services;
   const getServices = () => services ||= (async () => {
-    const gateway = new Gateway({ cookie: profile.credentialsFile ? await loadProtectedCookie(profile.credentialsFile) : await loadCookie({ file: config.credentialsFile }) });
+    const gateway = new Gateway({ cookie: await loadProtectedCookie(profile.credentialsFile || config.credentialsFile) });
     return { client: new LarkMateClient(gateway), controls: new SessionControls(gateway), minutes: new Minutes(gateway), sidebar: new SidebarFilters(gateway), feeds: new FeedGroups(gateway), tasks: new Tasks(gateway), calendar: new Calendar(gateway), groups: new GroupManagement(gateway) };
   })();
   await serveOne({ input: process.stdin, output: process.stdout, uid: caller, profile, getServices });

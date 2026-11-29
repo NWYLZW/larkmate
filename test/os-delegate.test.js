@@ -130,3 +130,12 @@ test('client streams a request through a single sudo invocation and preserves fi
   assert.equal(await readFile(output, 'utf8'), 'contents');
   await assert.rejects(callOsDelegate({ owner: 'owner', launcher: '/protected/launcher', request: download, outputPath: output, spawnImpl: fakeSpawn }), { code: 'DOWNLOAD_WRITE_FAILED' });
 });
+
+test('each OS user can be assigned a distinct protected credentials file',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'larkmate-delegate-account-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const path=join(dir,'policy.json'),owner=process.getuid(),first=owner===1001?1002:1001,second=owner===1002?1003:1002;
+ const config={version:1,ownerUid:owner,users:{[first]:{credentialsFile:'/private/account-a.json',policy:{version:1,allow:[]}},[second]:{credentialsFile:'/private/account-b.json',policy:{version:1,allow:[]}}}};
+ await writeFile(path,JSON.stringify(config),{mode:0o600});const loaded=await loadDelegateConfig(path,owner);
+ assert.equal(loaded.users[first].credentialsFile,'/private/account-a.json');assert.equal(loaded.users[second].credentialsFile,'/private/account-b.json');
+ delete config.users[first].credentialsFile;await writeFile(path,JSON.stringify(config));await assert.rejects(loadDelegateConfig(path,owner),{code:'DELEGATE_CONFIG_INVALID'});
+});

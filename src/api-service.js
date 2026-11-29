@@ -34,7 +34,7 @@ export async function startApiService({host='127.0.0.1',port=0,policyPath,getSer
     }
     if(req.url==='/v1/file'&&transfers>=2)return answer(429,'API_BUSY','Too many file transfers.');
     const file=req.url==='/v1/file';if(file)transfers++;
-    try{req.headers.authorization=`Bearer ${token}`;await createBrokerHandler({policy:key.api,token,getServices})(req,res);}
+    try{req.headers.authorization=`Bearer ${token}`;await createBrokerHandler({policy:key.api,token,getServices:()=>getServices(key.credentialsFile)})(req,res);}
     catch{if(!res.headersSent)answer(500,'API_ERROR','The API request failed.');else res.destroy();}
     finally{if(file)transfers--;}
   };

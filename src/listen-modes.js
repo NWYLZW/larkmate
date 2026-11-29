@@ -89,7 +89,7 @@ export function createRuleOutput({rules,selfId,resolveNames,log=process.stderr})
 }
 
 // Exposes the configured event stream, protected by the socket and parent directory permissions.
-export async function startListenService(socketPath, {selfId,resolveNames,policyPath,socketMode=0o600}={}) {
+export async function startListenService(socketPath, {selfId,resolveNames,policyPath,socketMode=0o600,credentialsFile=null,defaultCredentialsFile=null}={}) {
   if(typeof socketPath!=='string'||!isAbsolute(socketPath)||socketPath.endsWith('/'))throw new FeishuError('INVALID_ARGUMENT','Use an absolute socket path.');
   if(![0o600,0o660].includes(socketMode)||(socketMode!==0o600&&!policyPath))throw new FeishuError('INVALID_ARGUMENT','A shared socket requires an API key policy.');
   if(policyPath)await loadAccessPolicy(policyPath);
@@ -102,7 +102,7 @@ export async function startListenService(socketPath, {selfId,resolveNames,policy
     if(!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
     let keyHash=null;
     if(policyPath){
-      try{const key=lookupAccessKey(await loadAccessPolicy(policyPath),requestKey(req));if(!key)throw new FeishuError('API_KEY_INVALID','A valid API key is required.');if(!key.events){res.writeHead(403);res.end();return;}keyHash=key.sha256;}
+      try{const key=lookupAccessKey(await loadAccessPolicy(policyPath),requestKey(req));if(!key)throw new FeishuError('API_KEY_INVALID','A valid API key is required.');if(!key.events||(key.credentialsFile??defaultCredentialsFile)!==credentialsFile){res.writeHead(403);res.end();return;}keyHash=key.sha256;}
       catch(error){const status=error.code==='API_KEY_INVALID'?401:503;res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({ok:false,error:{code:status===401?'API_KEY_INVALID':'ACCESS_POLICY_UNAVAILABLE',message:status===401?'A valid API key is required.':'The API key access policy is unavailable.'}}));return;}
     }
     let filter;
@@ -130,7 +130,7 @@ export async function startListenService(socketPath, {selfId,resolveNames,policy
     let policy=null;if(policyPath){try{policy=await loadAccessPolicy(policyPath)}catch{for(const client of clients.keys())client.destroy();return;}}
     const snapshot=[];
     for(const [client,entry] of clients){
-      if(policyPath){const key=lookupAccessKey(policy,entry.keyHash,{hashed:true});if(!key?.events){client.destroy();continue;}
+      if(policyPath){const key=lookupAccessKey(policy,entry.keyHash,{hashed:true});if(!key?.events||(key.credentialsFile??defaultCredentialsFile)!==credentialsFile){client.destroy();continue;}
         if(event.kind==='message'&&!eventAllowed(key.events,event))continue;
         if(event.kind==='gap'&&event.chatId&&!chatAllowed(key.events,event.chatId))continue;
         if(!['message','gap'].includes(event.kind))continue;
@@ -154,7 +154,7 @@ export async function startListenService(socketPath, {selfId,resolveNames,policy
     const needs={chat:false,sender:false};for(const [, {needs:n}] of deferred){needs.chat ||= n.chat;needs.sender ||= n.sender;}
     if(needs.chat||needs.sender){let names={};try{names=await resolveNames?.(event,needs)||{}}catch{}event={...event,...names};}
     if(policyPath&&deferred.length){try{policy=await loadAccessPolicy(policyPath)}catch{for(const [client] of deferred)client.destroy();return;}}
-    for(const [client,{filter,keyHash}] of deferred){if(policyPath){const key=lookupAccessKey(policy,keyHash,{hashed:true});if(!key?.events){client.destroy();continue;}if(!eventAllowed(key.events,event))continue;}deliver(client,filter,event);}
+    for(const [client,{filter,keyHash}] of deferred){if(policyPath){const key=lookupAccessKey(policy,keyHash,{hashed:true});if(!key?.events||(key.credentialsFile??defaultCredentialsFile)!==credentialsFile){client.destroy();continue;}if(!eventAllowed(key.events,event))continue;}deliver(client,filter,event);}
   })().then(()=>callback(),callback)}});
   return {path,output,async close(){for(const c of clients.keys())c.destroy();await new Promise(resolve=>server.close(resolve));try{const now=await lstat(path);if(now.ino===inode&&now.isSocket())await unlink(path);}catch(e){if(e.code!=='ENOENT')throw e;}}};
 }

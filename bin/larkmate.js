@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from 'commander';
-import { loadCookie } from '../src/credentials.js';
+import { loadCookie, loadProtectedCookie } from '../src/credentials.js';
 import { Gateway } from '../src/gateway.js';
 import { LarkMateClient } from '../src/client.js';
 import { SessionControls } from '../src/session-controls.js';
 import { Minutes, formatTranscript } from '../src/minutes.js';
 import { writeFile, readFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { homedir } from 'node:os';
 import { FeishuError } from '../src/errors.js';
 import { exportMessages } from '../src/export-messages.js';
 import { apiCommands, brokerCall, brokerCommands, brokerProxy, createBrokerToken, loadBrokerToken, loadPolicy, startBroker } from '../src/agent-broker.js';
@@ -23,7 +25,7 @@ import { startApiService } from '../src/api-service.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const program = new Command();
-program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.20');
+program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.21');
 program.option('--credentials-file <path>', 'read LarkMate credentials.json');
 program.option('--broker <path>', 'use a restricted local broker socket (or LARKMATE_BROKER)');
 program.option('--broker-token-file <path>', 'read the agent token (or LARKMATE_BROKER_TOKEN_FILE)');
@@ -85,7 +87,8 @@ async function feeds() { const remote = proxy('feeds'); return remote || new Fee
 async function tasks() { const remote = proxy('tasks'); return remote || new Tasks(new Gateway({ cookie: await loadCookie({ file: program.opts().credentialsFile }) })); }
 function servicesFactory() {
   let promise;
-  return () => promise ||= (async()=>{const gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})});return {client:new LarkMateClient(gateway),controls:new SessionControls(gateway),minutes:new Minutes(gateway),sidebar:new SidebarFilters(gateway),feeds:new FeedGroups(gateway),tasks:new Tasks(gateway),calendar:new Calendar(gateway),groups:new GroupManagement(gateway)};})().catch(error=>{promise=undefined;throw error;});
+  const make=async file=>{const gateway=new Gateway({cookie:file?await loadProtectedCookie(file):await loadCookie({file:program.opts().credentialsFile})});return {client:new LarkMateClient(gateway),controls:new SessionControls(gateway),minutes:new Minutes(gateway),sidebar:new SidebarFilters(gateway),feeds:new FeedGroups(gateway),tasks:new Tasks(gateway),calendar:new Calendar(gateway),groups:new GroupManagement(gateway)};};
+  return file=>file?make(file):(promise ||= make(null).catch(error=>{promise=undefined;throw error;}));
 }
 async function readJson(path, fallback) {
   if (!path) return fallback;
@@ -177,9 +180,12 @@ program.command('listen-service').description('Serve messages on a private Unix 
   .action(async o => {
     if (configuredBroker() || configuredBrokerToken() || configuredDelegate()) throw new FeishuError('UNSUPPORTED_MODE', 'Message listening is not available through broker or OS delegation.');
     if (o.all && o.chat.length) throw new FeishuError('INVALID_ARGUMENT', 'Use --all or --chat, not both.');
-    const gateway=new Gateway({cookie:await loadCookie({file:program.opts().credentialsFile})}), self=await gateway.authenticate();
+    const selected=program.opts().credentialsFile;
+    const defaultAccountFile=process.env.LARKMATE_COOKIE?null:resolve(join(process.env.LARKMATE_HOME||join(homedir(),'.larkmate'),'credentials.json'));
+    const accountFile=selected?resolve(selected):defaultAccountFile;
+    const gateway=new Gateway({cookie:accountFile&&o.policy?await loadProtectedCookie(accountFile):await loadCookie({file:selected})}), self=await gateway.authenticate();
     if(!['0600','0660'].includes(o.socketMode))throw new FeishuError('INVALID_ARGUMENT','Socket mode must be 0600 or 0660.');
-    const service = await startListenService(o.socket,{selfId:self.id,resolveNames:createNameResolver(gateway,self.id),policyPath:o.policy,socketMode:parseInt(o.socketMode,8)}), controller = new AbortController(), stop = () => controller.abort();
+    const service = await startListenService(o.socket,{selfId:self.id,resolveNames:createNameResolver(gateway,self.id),policyPath:o.policy,socketMode:parseInt(o.socketMode,8),credentialsFile:accountFile,defaultCredentialsFile:defaultAccountFile}), controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try { process.stderr.write(`LarkMate: event socket ${service.path}\n`); await listen({ gateway,chatIds:o.chat,output:service.output,signal:controller.signal }); }
     finally { await service.close(); process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop); }

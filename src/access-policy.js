@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, normalize } from 'node:path';
 import { FeishuError, requireInt64Id } from './errors.js';
 import { parsePolicy } from './agent-broker.js';
 
@@ -22,11 +22,12 @@ export function parseAccessPolicy(raw) {
   if(!only(raw,['version','keys'])||raw.version!==1||!Array.isArray(raw.keys))invalid();
   const idsSeen=new Set(),hashes=new Set(),keys=[];
   for(const entry of raw.keys){
-    if(!only(entry,['name','sha256','api','events'])||typeof entry.name!=='string'||!entry.name.trim()||entry.name.length>100||idsSeen.has(entry.name)||typeof entry.sha256!=='string'||!/^[a-f0-9]{64}$/.test(entry.sha256)||hashes.has(entry.sha256))invalid();
+    if(!only(entry,['name','sha256','credentialsFile','api','events'])||typeof entry.name!=='string'||!entry.name.trim()||entry.name.length>100||idsSeen.has(entry.name)||typeof entry.sha256!=='string'||!/^[a-f0-9]{64}$/.test(entry.sha256)||hashes.has(entry.sha256))invalid();
+    if(entry.credentialsFile!==undefined&&(typeof entry.credentialsFile!=='string'||!isAbsolute(entry.credentialsFile)||entry.credentialsFile.includes('\0')))invalid();
     if(entry.api===undefined&&entry.events===undefined)invalid();
     let api=null;if(entry.api!==undefined){try{api=parsePolicy(entry.api)}catch{invalid()}}
     let events=null;if(entry.events!==undefined){if(!Array.isArray(entry.events)||!entry.events.length)invalid();events=entry.events.map(eventGrant)}
-    idsSeen.add(entry.name);hashes.add(entry.sha256);keys.push(Object.freeze({name:entry.name,sha256:entry.sha256,api,events}));
+    idsSeen.add(entry.name);hashes.add(entry.sha256);keys.push(Object.freeze({name:entry.name,sha256:entry.sha256,credentialsFile:entry.credentialsFile===undefined?null:normalize(entry.credentialsFile),api,events}));
   }
   return Object.freeze({keys:Object.freeze(keys)});
 }

@@ -11,6 +11,8 @@ description: 使用 LarkMate 以当前飞书网页版用户身份管理会话、
 
 若环境提供 `LARKMATE_DELEGATE_OWNER` 和 `LARKMATE_DELEGATE_LAUNCHER`，使用系统用户委托并先执行 `larkmate delegate-info`。权限未预先开放时调用可能等待所有者审批；拒绝或失败时不尝试绕过。不要同时配置委托和本地代理，部署见 [系统用户权限委托](https://github.com/NWYLZW/larkmate/blob/main/docs/os-delegation.md)。
 
+部署者可以为系统用户或 API key 指定不同的飞书账号。受限调用方只能使用分配的账号，不要读取其他账号的 Cookie 或尝试自行切换身份；具体配置见下方的 API 服务与授权指南。
+
 根据任务读取所需参考：
 
 - 查找会话、搜索与导出消息、获取链接、下载资源，以及管理会话状态和标签： [会话与消息](references/chats.md)。

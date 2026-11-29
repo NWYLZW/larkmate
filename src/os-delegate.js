@@ -26,16 +26,18 @@ export async function loadDelegateConfig(path, ownerUid) {
     if (!info.isFile() || info.size > 262144 || ![0, ownerUid].includes(info.uid) || (info.mode & 0o022)) throw new Error();
     raw = JSON.parse(await h.readFile('utf8'));
   } catch { return invalid(); } finally { await h?.close(); }
-  if (!only(raw, ['version', 'ownerUid', 'credentialsFile', 'users']) || raw.version !== 1 || raw.ownerUid !== ownerUid || !isAbsolute(raw.credentialsFile || '') || !obj(raw.users)) invalid();
+  if (!only(raw, ['version', 'ownerUid', 'credentialsFile', 'users']) || raw.version !== 1 || raw.ownerUid !== ownerUid || (raw.credentialsFile !== undefined && (typeof raw.credentialsFile !== 'string' || !isAbsolute(raw.credentialsFile) || raw.credentialsFile.includes('\0'))) || !obj(raw.users)) invalid();
   const users = {};
   for (const [uid, v] of Object.entries(raw.users)) {
-    if (!uint(uid) || Number(uid) === ownerUid || !only(v, ['policy', 'approvalScript', 'approvalTimeoutSeconds'])) invalid();
+    if (!uint(uid) || Number(uid) === ownerUid || !only(v, ['policy', 'credentialsFile', 'approvalScript', 'approvalTimeoutSeconds'])) invalid();
+    if (v.credentialsFile !== undefined && (typeof v.credentialsFile !== 'string' || !isAbsolute(v.credentialsFile) || v.credentialsFile.includes('\0'))) invalid();
+    if (!v.credentialsFile && !raw.credentialsFile) invalid();
     const policy = parsePolicy(v.policy);
     const approvalScript = v.approvalScript;
     if (approvalScript !== undefined && (typeof approvalScript !== 'string' || !isAbsolute(approvalScript))) invalid();
     const timeout = v.approvalTimeoutSeconds ?? 300;
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) invalid();
-    users[uid] = { policy, approvalScript, approvalTimeoutSeconds: timeout };
+    users[uid] = { policy, credentialsFile: v.credentialsFile, approvalScript, approvalTimeoutSeconds: timeout };
   }
   return { credentialsFile: raw.credentialsFile, users };
 }

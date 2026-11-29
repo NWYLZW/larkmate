@@ -93,3 +93,31 @@ test('event authorization is checked again after delayed name lookup',async t=>{
   f.raw.keys=f.raw.keys.filter(x=>x.name!=='a');await writeFile(f.path,JSON.stringify(f.raw));release();await closed;assert.equal(data.includes('must not leak'),false);
  }finally{response?.destroy();await service.close()}
 });
+
+test('API keys select their own account and policy changes do not cross accounts',async t=>{
+ const f=await fixture(t),aFile=join(f.dir,'account-a.json'),bFile=join(f.dir,'account-b.json');
+ f.raw.keys[0].credentialsFile=aFile;f.raw.keys[1].credentialsFile=bFile;f.raw.keys[1].api={version:1,allow:['history'],chatIds:['123']};
+ await writeFile(f.path,JSON.stringify(f.raw));
+ const service=await startApiService({policyPath:f.path,getServices:async file=>({client:{historyPages:async()=>({account:file})}})});
+ const body={command:'history',service:'client',method:'historyPages',args:[{chatId:'123',limit:5}]};
+ try{
+  assert.equal((await callApi(service.port,f.aKey,body)).body.data.account,aFile);
+  assert.equal((await callApi(service.port,f.bKey,body)).body.data.account,bFile);
+  f.raw.keys[0].credentialsFile=bFile;await writeFile(f.path,JSON.stringify(f.raw));
+  assert.equal((await callApi(service.port,f.aKey,body)).body.data.account,bFile);
+ }finally{await service.close()}
+});
+
+test('event key bound to a different account cannot subscribe or continue receiving',async t=>{
+ const f=await fixture(t),aFile=join(f.dir,'account-a.json'),bFile=join(f.dir,'account-b.json');
+ const third=await createApiKey(join(f.dir,'unbound.key')),thirdKey=(await readFile(third.output,'utf8')).trim();
+ f.raw.keys[0].credentialsFile=aFile;f.raw.keys[1].credentialsFile=bFile;f.raw.keys.push({name:'unbound',sha256:third.sha256,events:[{allChats:true}]});await writeFile(f.path,JSON.stringify(f.raw));
+ const service=await startListenService(join(f.dir,'accounts.sock'),{selfId:'9',policyPath:f.path,credentialsFile:aFile});let a;
+ try{
+  const denied=await subscribe(service.path,f.bKey);assert.equal(denied.statusCode,403);denied.resume();
+  const unbound=await subscribe(service.path,thirdKey);assert.equal(unbound.statusCode,403);unbound.resume();
+  a=await subscribe(service.path,f.aKey);assert.equal(a.statusCode,200);a.on('error',()=>{});const closed=new Promise(resolve=>a.once('close',resolve));
+  f.raw.keys[0].credentialsFile=bFile;await writeFile(f.path,JSON.stringify(f.raw));
+  service.output.write(JSON.stringify({kind:'message',chatId:'123',senderId:'7',type:4,text:'not delivered'})+'\n');await closed;
+ }finally{a?.destroy();await service.close()}
+});

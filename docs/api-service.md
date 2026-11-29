@@ -1,6 +1,6 @@
 # API 服务与 API key 授权
 
-LarkMate 提供通用的 HTTP API 服务与 Unix socket 消息服务，两者可共用同一份策略文件。每个 API key 均可独立配置允许调用的操作及可接收的消息范围。服务使用启动者配置的飞书 Cookie 访问飞书，因此仍受该账号权限的限制。
+LarkMate 提供通用的 HTTP API 服务与 Unix socket 消息服务，两者可共用同一份策略文件。每个 API key 均可独立配置对应的飞书账号、允许调用的操作及可接收的消息范围。服务使用配置的飞书 Cookie 访问飞书，因此仍受对应账号权限的限制。
 
 ## 创建 key 和策略
 
@@ -23,6 +23,7 @@ larkmate api-key-create --output "$HOME/.larkmate/keys/agent-a.key"
     {
       "name": "agent-a",
       "sha256": "替换为 api-key-create 输出的 64 位摘要",
+      "credentialsFile": "/绝对路径/account-a.json",
       "api": {
         "version": 1,
         "allow": ["chat-info", "history"],
@@ -37,6 +38,8 @@ larkmate api-key-create --output "$HOME/.larkmate/keys/agent-a.key"
 ```
 
 策略文件须使用绝对路径，归服务用户或 root 所有，且不能允许组用户或其他用户写入；建议设置为 `chmod 600 ~/.larkmate/api-policy.json`。策略不能是符号链接。`api` 和 `events` 可分别省略：省略后该 key 就不能使用对应的服务。增加 `keys` 条目可为不同调用方设置不同权限。
+
+`credentialsFile` 将 key 绑定到服务端的飞书账号，使用与现有 `credentials.json` 相同的 `{"cookie":"..."}` 格式。凭据文件须是服务用户或 root 拥有、仅所有者可访问的普通文件，不能是符号链接；保护好上级目录和 ACL。多个 API key 既可绑定至同一账号，也可分别绑定至不同账号。调用方仅持有 API key，无法在请求中指定其他凭据文件。若未配置账号绑定，API 服务沿用启动时指定的账号。账号绑定的文件会在每次 API 操作时读取，更新后用于后续调用；进行中的调用可能仍使用原凭据。
 
 `api.allow` 指定允许调用的命令；`chatIds` 限定会话。运行 `larkmate api-commands` 查看可用命令、调用方法和权限范围。某些全局操作、妙记以及附件操作还需要对应的策略字段，完整含义见 [Agent 权限委托指南](agent-broker.md)中的策略说明。请按需授权，避免使用全局授权来代替具体范围。
 
@@ -88,6 +91,8 @@ larkmate api-service --policy "$HOME/.larkmate/api-policy.json" \
 larkmate listen-service --socket "$HOME/.larkmate/events.sock" \
   --policy "$HOME/.larkmate/api-policy.json"
 ```
+
+每个消息服务进程监听一个账号。监听指定账号时，在命令名前使用 `--credentials-file /绝对路径/account-a.json`，并为不同账号启动不同的 socket。绑定了账号的 key 只能连接匹配该凭据文件的消息服务；未绑定账号的 key 只能连接使用默认凭据的消息服务。替换监听账号的 Cookie 后需重启对应消息服务。如果现有监听服务使用了 `--credentials-file` 指定非默认文件，请为其 key 添加相同的 `credentialsFile`，以继续订阅。
 
 通过 Unix socket 连接 `/events`，同样在请求头提供 key。以下示例读取服务授权范围内的事件：
 

@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { FeishuError } from './errors.js';
@@ -20,4 +22,17 @@ export async function loadCookie({ file, env = process.env, home = homedir() } =
     throw new FeishuError('CREDENTIALS_INVALID', 'The Cookie contains invalid header characters.');
   }
   return cookie.trim();
+}
+
+// Privileged account bindings must not be replaceable or readable by delegates.
+export async function loadProtectedCookie(file) {
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const st = await handle.stat();
+    if (!st.isFile() || ![0, process.getuid?.()].includes(st.uid) || (st.mode & 0o077) || st.size > 1048576) throw new Error();
+    const contents = JSON.parse(await handle.readFile('utf8'));
+    return await loadCookie({env:{LARKMATE_COOKIE:contents.cookie || 'SETUP_NEEDED'}});
+  } catch { throw new FeishuError('CREDENTIALS_UNAVAILABLE', 'Cannot read the protected account credentials.'); }
+  finally { await handle?.close(); }
 }

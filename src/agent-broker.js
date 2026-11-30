@@ -5,12 +5,14 @@ import { chmod, lstat, open, realpath, unlink, writeFile } from 'node:fs/promise
 import { dirname, isAbsolute, join } from 'node:path';
 import { FeishuError } from './errors.js';
 import { minuteToken } from './minutes.js';
-import { handleFileRequest, brokerUpload, brokerDownload } from './agent-files.js';
+import { handleFileRequest, brokerUpload, brokerDownload, brokerStickerDownload } from './agent-files.js';
 
 // The socket policy is enforced in this process, never by the calling agent.
 // An explicit mapping prevents callers from reaching arbitrary object methods.
 const routes = {
   status: ['client', 'status', 'global'], search: ['client', 'search', 'global'], 'emoji-list': ['client', 'emojiList', 'global'],
+  'stickers-list': ['client', 'stickerList', 'global'], 'sticker-add': ['client', 'addSticker', 'global'],
+  'sticker-remove': ['client', 'removeSticker', 'global'], 'sticker-send': ['client', 'sendSticker', 'chatObject'],
   'calendars': ['calendar','calendars','global'], 'calendar-search': ['calendar','searchCalendars','global'],
   'calendar-busy': ['calendar','busy','global'], 'calendar-suggest': ['calendar','suggest','global'],
   'calendar-events': ['calendar','events','global'], 'event-get': ['calendar','event','global'], 'calendar-rooms': ['calendar','rooms','global'],
@@ -63,15 +65,16 @@ const routes = {
   'send-file': ['files', 'upload', 'file'], 'send-image': ['files', 'upload', 'file'],
   'group-avatar-set': ['files', 'upload', 'file'],
   'download-file': ['files', 'download', 'file'],
+  'sticker-add-file': ['files', 'upload', 'globalFile'], 'sticker-download': ['files', 'downloadSticker', 'globalFile'],
 };
-const writes = new Set(['send', 'send-rich', 'pin', 'unpin', 'mark', 'unmark', 'mute', 'unmute', 'done', 'inbox', 'box', 'unbox', 'read', 'unread', 'chat-preferences-set', 'chat-clear-history', 'contact-alias-set', 'contact-note-set', 'group-nickname-set', 'group-avatar-set',
+const writes = new Set(['send', 'send-rich', 'sticker-add', 'sticker-add-file', 'sticker-remove', 'sticker-send', 'pin', 'unpin', 'mark', 'unmark', 'mute', 'unmute', 'done', 'inbox', 'box', 'unbox', 'read', 'unread', 'chat-preferences-set', 'chat-clear-history', 'contact-alias-set', 'contact-note-set', 'group-nickname-set', 'group-avatar-set',
   'label-create', 'label-rename', 'label-delete', 'label-add', 'label-remove', 'chat-open', 'group-create', 'group-invite',
   'group-update', 'group-dissolve', 'group-bot-protection', 'group-settings-set', 'group-admin-add', 'group-admin-remove', 'group-remove', 'group-leave', 'group-owner', 'group-post-set', 'group-link', 'group-request-approve', 'group-request-reject', 'message-edit', 'message-forward', 'message-recall', 'favorite-add',
   'favorite-remove', 'reaction-add', 'reaction-remove', 'minutes-request-access', 'send-file', 'send-image', 'sidebar-set', 'task-create', 'task-update', 'task-complete', 'task-reopen', 'task-delete', 'event-create', 'event-update', 'event-delete', 'event-share', 'event-reply', 'calendar-create', 'calendar-update', 'calendar-delete', 'calendar-subscribe', 'calendar-unsubscribe']);
 
 export function brokerCommands() {
   return Object.entries(routes).map(([command, [, , scope]]) => ({ command,
-    scope: scope === 'global' ? 'global' : scope === 'allMinutes' ? 'global-and-all-minutes'
+    scope: ['global', 'globalFile'].includes(scope) ? 'global' : scope === 'allMinutes' ? 'global-and-all-minutes'
       : ['allChats', 'labelTrue', 'labelFalse', 'reactionAdd', 'reactionRemove'].includes(scope) ? 'global-and-all-chats'
         : scope === 'minute' ? 'minute' : 'chat', mutating: writes.has(command) }));
 }
@@ -142,6 +145,10 @@ export function authorize(policy, request) {
   const args = request.args;
   const chatAllowed = id => numeric(id) && (policy.allowAllChats || policy.chatIds.includes(id));
   if (scope === 'global' && !policy.allowGlobal) denied();
+  if (scope === 'globalFile' && (!policy.allowGlobal || args.length !== 1 || !only(args[0], method === 'upload' ? [] : ['stickerId']) || (method === 'downloadSticker' && (typeof args[0].stickerId !== 'string' || !/^[\w.-]{1,200}$/.test(args[0].stickerId))))) denied();
+  if (request.command === 'stickers-list' && args.length !== 0) denied();
+  if (request.command === 'sticker-add' && (args.length !== 1 || !only(args[0], ['key']))) denied();
+  if (request.command === 'sticker-remove' && (args.length !== 1 || !only(args[0], ['stickerId']))) denied();
   if (['calendar-subscribe', 'calendar-unsubscribe'].includes(request.command) && (args.length !== 1 || !object(args[0]) || args[0].subscribe !== (request.command === 'calendar-subscribe'))) denied();
   if (['group-request-approve', 'group-request-reject'].includes(request.command) && (args.length !== 1 || !object(args[0]) || args[0].approve !== (request.command === 'group-request-approve'))) denied();
   if (['group-admin-add', 'group-admin-remove'].includes(request.command) && (args.length !== 1 || !object(args[0]) || args[0].enabled !== (request.command === 'group-admin-add'))) denied();
@@ -160,6 +167,7 @@ export function authorize(policy, request) {
   if (scope === 'chatObject' || scope === 'send') {
     if (args.length !== 1 || !object(args[0]) || !chatAllowed(args[0].chatId)) denied();
     const keys = scope === 'send' ? (method === 'sendRich' ? ['chatId', 'segments', 'title', 'replyTo', 'replyRoot'] : ['chatId', 'text', 'mentions', 'emojis', 'replyTo', 'replyRoot'])
+      : method === 'sendSticker' ? ['chatId', 'stickerId']
       : method === 'historyPages' ? ['chatId', 'limit', 'start', 'pages', 'query', 'sender', 'after', 'before']
         : method === 'members' ? ['chatId', 'cursor', 'offset', 'limit']
           : method === 'updateGroup' ? ['chatId', 'name', 'description']
@@ -293,8 +301,9 @@ export async function brokerCall(socketPath, request, tokenFile) {
 export function brokerProxy(socketPath, service, getCommand, tokenFile) {
   return new Proxy({}, { get(_target, method) {
     if (method === 'then' || typeof method !== 'string') return undefined;
-    if (service === 'client' && ['sendFile', 'sendImage', 'setGroupAvatar'].includes(method)) return options => brokerUpload(socketPath, tokenFile, getCommand(), options);
+    if (service === 'client' && ['sendFile', 'sendImage', 'setGroupAvatar', 'addStickerFile'].includes(method)) return options => brokerUpload(socketPath, tokenFile, getCommand(), options);
     if (service === 'client' && method === 'downloadFile') return options => brokerDownload(socketPath, tokenFile, options);
+    if (service === 'client' && method === 'downloadSticker') return options => brokerStickerDownload(socketPath, tokenFile, options);
     return (...args) => brokerCall(socketPath, { command: getCommand(), service, method, args }, tokenFile);
   } });
 }

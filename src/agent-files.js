@@ -24,12 +24,16 @@ export async function handleFileRequest({ req, res, policy, getServices, authori
     let meta;
     try { meta = JSON.parse(Buffer.from(req.headers['x-larkmate-file'], 'base64url').toString('utf8')); } catch { bad(); }
     command = meta?.command;
-    const upload = ['send-file', 'send-image', 'group-avatar-set'].includes(command);
-    if (!only(meta, upload ? ['command', 'chatId', 'name', 'size'] : ['command', 'chatId', 'messageId', 'key', 'position']) || (!upload && command !== 'download-file')) bad();
-    authorize(policy, { command, service: 'files', method: upload ? 'upload' : 'download', args: [{ chatId: meta.chatId }] });
-    requireInt64Id(meta.chatId, 'chat ID');
+    const stickerUpload = command === 'sticker-add-file', stickerDownload = command === 'sticker-download';
+    const upload = ['send-file', 'send-image', 'group-avatar-set', 'sticker-add-file'].includes(command);
+    const keys = stickerUpload ? ['command', 'name', 'size'] : stickerDownload ? ['command', 'stickerId']
+      : upload ? ['command', 'chatId', 'name', 'size'] : ['command', 'chatId', 'messageId', 'key', 'position'];
+    if (!only(meta, keys) || (!upload && !stickerDownload && command !== 'download-file')) bad();
+    authorize(policy, { command, service: 'files', method: upload ? 'upload' : stickerDownload ? 'downloadSticker' : 'download',
+      args: [stickerUpload ? {} : stickerDownload ? { stickerId: meta.stickerId } : { chatId: meta.chatId }] });
+    if (!stickerUpload && !stickerDownload) requireInt64Id(meta.chatId, 'chat ID');
     if (upload) {
-      if (!safeName(meta.name) || !Number.isSafeInteger(meta.size) || meta.size < 1 || meta.size > policy.maxFileBytes || (['send-image', 'group-avatar-set'].includes(command) && meta.size > 10 * 1024 * 1024)) bad();
+      if (!safeName(meta.name) || !Number.isSafeInteger(meta.size) || meta.size < 1 || meta.size > policy.maxFileBytes || (['send-image', 'group-avatar-set', 'sticker-add-file'].includes(command) && meta.size > 10 * 1024 * 1024)) bad();
       dir = await mkdtemp(join(tmpdir(), 'larkmate-transfer-'));
       const path = join(dir, meta.name);
       const file = await open(path, 'wx', 0o600);
@@ -45,8 +49,19 @@ export async function handleFileRequest({ req, res, policy, getServices, authori
       const { client } = await getServices();
       if (res.destroyed) return;
       dispatched = true;
-      const data = await client[command === 'send-file' ? 'sendFile' : command === 'send-image' ? 'sendImage' : 'setGroupAvatar']({ chatId: meta.chatId, path });
+      const data = await client[command === 'send-file' ? 'sendFile' : command === 'send-image' ? 'sendImage' : stickerUpload ? 'addStickerFile' : 'setGroupAvatar'](stickerUpload ? { path } : { chatId: meta.chatId, path });
       answer(200, { ok: true, data });
+    } else if (stickerDownload) {
+      const { client } = await getServices();
+      dir = await mkdtemp(join(tmpdir(), 'larkmate-transfer-'));
+      const path = join(dir, 'download');
+      const result = await client.downloadSticker({ stickerId: meta.stickerId, output: path, maxBytes: policy.maxFileBytes });
+      const size = (await stat(path)).size;
+      if (size > policy.maxFileBytes || size !== result.bytes) throw new FeishuError('DOWNLOAD_INCOMPLETE', 'The downloaded file is incomplete.');
+      if (res.destroyed) return;
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(size), 'cache-control': 'no-store', 'connection': 'close',
+        'x-larkmate-mime': result.mime, 'x-larkmate-extension': result.extension });
+      await pipeline(createReadStream(path), res);
     } else {
       requireInt64Id(meta.messageId, 'message ID');
       if (typeof meta.key !== 'string' || !/^[\w.-]{1,200}$/.test(meta.key) || !Number.isInteger(meta.position) || meta.position < 1 || meta.position > 2147483647) bad();
@@ -134,6 +149,36 @@ export async function brokerDownload(socketPath, tokenFile, { chatId, messageId,
         for await (const chunk of res) { bytes += chunk.length; if (bytes > length) throw new Error('too large'); await file.writeFile(chunk); }
         if (bytes !== length) throw new Error('incomplete');
         finish(null, { output, bytes, messageId });
+      } catch { finish(new FeishuError('DOWNLOAD_INCOMPLETE', 'The download stopped; the output file is incomplete.', { output, bytes })); }
+      finally { await file?.close(); }
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => finish(new FeishuError('BROKER_UNAVAILABLE', 'Cannot connect to the broker.')));
+    req.end();
+  });
+}
+
+export async function brokerStickerDownload(socketPath, tokenFile, { stickerId, output }) {
+  if (typeof stickerId !== 'string' || !/^[\w.-]{1,200}$/.test(stickerId)) throw new FeishuError('INVALID_ARGUMENT', 'A valid sticker ID is required.');
+  if (typeof output !== 'string' || !output.trim()) throw new FeishuError('INVALID_ARGUMENT', 'An output path is required.');
+  const token = await loadBrokerToken(tokenFile);
+  const req = fileRequest(socketPath, token, { command: 'sticker-download', stickerId });
+  return await new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (error, data) => { if (done) return; done = true; error ? reject(error) : resolve(data); };
+    req.on('response', async res => {
+      if (res.statusCode !== 200) { try { return finish(await errorResponse(res)); } catch { return finish(new FeishuError('BROKER_INVALID_RESPONSE', 'Invalid broker response.')); } }
+      let file, bytes = 0;
+      try {
+        const length = Number(res.headers['content-length']);
+        if (!Number.isSafeInteger(length) || length < 0 || length > MAX) throw new Error('invalid length');
+        try { file = await open(output, 'wx', 0o600); }
+        catch (error) { res.destroy(); return finish(new FeishuError('DOWNLOAD_WRITE_FAILED', error.code === 'EEXIST' ? 'Output file already exists; choose a new path.' : 'Could not create the output file.')); }
+        for await (const chunk of res) { bytes += chunk.length; if (bytes > length) throw new Error('too large'); await file.writeFile(chunk); }
+        if (bytes !== length) throw new Error('incomplete');
+        const extension = ['png','jpg','gif','webp','bin'].includes(res.headers['x-larkmate-extension']) ? res.headers['x-larkmate-extension'] : 'bin';
+        const mime = ({png:'image/png',jpg:'image/jpeg',gif:'image/gif',webp:'image/webp',bin:'application/octet-stream'})[extension];
+        finish(null, { output, bytes, stickerId, mime, extension });
       } catch { finish(new FeishuError('DOWNLOAD_INCOMPLETE', 'The download stopped; the output file is incomplete.', { output, bytes })); }
       finally { await file?.close(); }
     });

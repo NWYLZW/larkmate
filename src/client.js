@@ -5,6 +5,7 @@ import { downloadFile } from './download.js';
 import { randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { buildRichText, readRichText, requireEmojiKey } from './rich-text.js';
+import { Stickers } from './stickers.js';
 
 function ids(values, label) {
   if (!Array.isArray(values)) throw new FeishuError('INVALID_ARGUMENT', `${label} must be a list.`);
@@ -25,6 +26,13 @@ function decodedPayload(gateway, response, type, operation) {
 
 export class LarkMateClient {
   constructor(gateway) { this.gateway = gateway; }
+
+  async stickerList() { return new Stickers(this.gateway).list(); }
+  async sendSticker(options) { return new Stickers(this.gateway).send(options); }
+  async addSticker(options) { return new Stickers(this.gateway).add(options); }
+  async addStickerFile(options) { return new Stickers(this.gateway).addFile(options); }
+  async removeSticker(options) { return new Stickers(this.gateway).remove(options); }
+  async downloadSticker(options) { return new Stickers(this.gateway).download(options); }
 
   async emojiList({ query } = {}) {
     if (query != null && (typeof query !== 'string' || query.length > 200)) throw new FeishuError('INVALID_ARGUMENT', 'emoji query must be at most 200 characters.');
@@ -337,6 +345,13 @@ export class LarkMateClient {
             ? { key: content.key || null, name: content.name || null, size: Object.hasOwn(content, 'size') ? String(content.size) : null, mime: content.mime || null }
             : { key: content.imageV2?.imageKey || content.image?.imageKey || content.image?.key || null };
         } catch { /* Leave unknown resources unparsed. */ }
+      }
+      if (message.content?.length && message.type === 10) {
+        try {
+          const content = this.gateway.decode('StickerContent', message.content);
+          resource = { key: content.key || null, stickerId: content.stickerId || null, stickerSetId: content.stickerSetId || null,
+            width: content.width || null, height: content.height || null };
+        } catch { /* Leave unknown sticker resources unparsed. */ }
       }
       return { id: String(message.id || ''), position: Number(position), rootId: message.rootId || null, parentId: message.parentId || null,
         senderId: message.fromId || '', type: message.type, title, text, segments, textIncomplete,

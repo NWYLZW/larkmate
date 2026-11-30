@@ -242,6 +242,37 @@ message EmojiResourceSet {
 }
 message PullEmojiResourcesV2Response { repeated EmojiResourceSet emojiResourceSet = 1; }
 
+message StickerSummary {
+  optional string title = 1;
+  optional string description = 2;
+  map<string, string> i18nTitles = 3;
+  map<string, string> i18nDescriptions = 4;
+}
+message StickerRecord {
+  optional string key = 1;
+  optional int32 position = 2;
+  optional string fsUnit = 3;
+  optional ImageSet image = 4;
+  optional StickerSummary summary = 5;
+  optional int32 mode = 6;
+  optional bool hasPaid = 7;
+  optional string stickerSetId = 8;
+  optional string stickerId = 9;
+}
+message PullStickersRequest { optional int32 position = 1; optional int32 count = 2; }
+message PullStickersResponse { repeated StickerRecord stickers = 1; optional int64 updateTime = 2; }
+message PutStickersRequest { repeated StickerRecord stickers = 1; optional int32 addType = 2; repeated string imageKeys = 3; }
+message StickerDuplicate { optional int32 duplicateType = 1; optional string duplicateKey = 2; }
+message PutStickersResponse { repeated StickerRecord stickers = 1; repeated StickerDuplicate dupStickers = 2; }
+message DeleteStickersRequest { repeated StickerRecord stickers = 1; }
+message DeleteStickersResponse { repeated StickerRecord stickers = 1; }
+message PatchStickersRequest { repeated StickerRecord stickers = 1; }
+message PatchStickersResponse { repeated StickerRecord stickers = 1; }
+message StickerContent {
+  optional string key = 4; optional int32 width = 5; optional int32 height = 6;
+  optional string fsUnit = 8; optional string stickerSetId = 9; optional string stickerId = 10;
+}
+
 // For A (hyperlink) elements.
 message AnchorProperty {
   optional string href = 1;
@@ -625,7 +656,8 @@ message ImageContent {
   optional ImageSet image = 1;
   optional ImageSetV2 imageV2 = 2;
 }
-message ImageSet { optional string key = 1; optional string imageKey = 4; }
+message ImageDetail { optional string key = 1; optional int32 width = 3; optional int32 height = 4; optional int32 size = 10; optional string fsUnit = 11; }
+message ImageSet { optional string key = 1; optional ImageDetail origin = 2; optional ImageDetail thumbnail = 3; optional string imageKey = 4; optional ImageDetail middle = 5; optional ImageDetail thumbnailWebp = 6; }
 message ImageSetV2 { optional string imageKey = 1; }
 
 // Personal message-list controls (web gateway).

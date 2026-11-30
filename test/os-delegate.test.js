@@ -139,3 +139,15 @@ test('each OS user can be assigned a distinct protected credentials file',async 
  assert.equal(loaded.users[first].credentialsFile,'/private/account-a.json');assert.equal(loaded.users[second].credentialsFile,'/private/account-b.json');
  delete config.users[first].credentialsFile;await writeFile(path,JSON.stringify(config));await assert.rejects(loadDelegateConfig(path,owner),{code:'DELEGATE_CONFIG_INVALID'});
 });
+
+test('sticker file delegation requires global grants and transfers only caller bytes', async () => {
+  const profile={policy:parsePolicy({version:1,allow:['sticker-add-file','sticker-download'],allowGlobal:true,maxFileBytes:64}),approvalTimeoutSeconds:1};
+  let loads=0;const services=async()=>{loads++;return {client:{async addStickerFile({path}){assert.equal(await readFile(path,'utf8'),'data');return {status:'accepted'}},async downloadSticker({stickerId,output,maxBytes}){assert.equal(stickerId,'123');assert.equal(maxBytes,64);await writeFile(output,'GIF89a');return {bytes:6,extension:'gif'}}}}};
+  const upload={...request('sticker-add-file','files','upload',{}),fileName:'sticker.png',size:4};
+  let result=await runner([JSON.stringify(upload)+'\n','data'],profile,services);assert.equal(result.header.data.status,'accepted');
+  const download=request('sticker-download','files','downloadSticker',{stickerId:'123'});
+  result=await runner([JSON.stringify(download)+'\n'],profile,services);assert.equal(result.header.extension,'gif');assert.equal(result.data.toString(),'GIF89a');
+  const withoutGlobal={...profile,policy:parsePolicy({version:1,allow:['sticker-download'],maxFileBytes:64})};
+  result=await runner([JSON.stringify(download)+'\n'],withoutGlobal,services);assert.equal(result.header.error.code,'POLICY_DENIED');assert.equal(loads,2);
+  result=await runner([JSON.stringify(request('sticker-download','files','downloadSticker',{stickerId:'123',output:'/private'}))+'\n'],profile,services);assert.equal(result.header.error.code,'POLICY_DENIED');
+});

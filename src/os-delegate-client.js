@@ -63,6 +63,11 @@ export async function callOsDelegate({ owner, launcher, request, inputPath, outp
       if (spawnError || !parsed) throw unavailable();
       if (outputPath != null) {
         if (bytes !== parsed.size) fail('DOWNLOAD_INCOMPLETE', 'The downloaded file is incomplete.');
+        if (request.command === 'sticker-download') {
+          const extension = ['png','jpg','gif','webp','bin'].includes(parsed.extension) ? parsed.extension : 'bin';
+          const mime = ({png:'image/png',jpg:'image/jpeg',gif:'image/gif',webp:'image/webp',bin:'application/octet-stream'})[extension];
+          return { output: outputPath, bytes, stickerId: request.args[0].stickerId, mime, extension };
+        }
         return { output: outputPath, bytes, messageId: request.args[0].messageId };
       }
       return parsed.data;
@@ -79,9 +84,13 @@ export function osDelegateProxy(owner, launcher, service, getCommand) {
     if (method === 'then' || typeof method !== 'string') return undefined;
     return (...args) => {
       const command = getCommand();
-      if (service === 'client' && ['sendFile', 'sendImage', 'setGroupAvatar'].includes(method)) {
+      if (service === 'client' && ['sendFile', 'sendImage', 'setGroupAvatar', 'addStickerFile'].includes(method)) {
         const { chatId, path } = args[0];
-        return callOsDelegate({ owner, launcher, request: { command, service: 'files', method: 'upload', args: [{ chatId }] }, inputPath: path });
+        return callOsDelegate({ owner, launcher, request: { command, service: 'files', method: 'upload', args: [method === 'addStickerFile' ? {} : { chatId }] }, inputPath: path });
+      }
+      if (service === 'client' && method === 'downloadSticker') {
+        const { stickerId, output } = args[0];
+        return callOsDelegate({ owner, launcher, request: { command, service: 'files', method: 'downloadSticker', args: [{ stickerId }] }, outputPath: output });
       }
       if (service === 'client' && method === 'downloadFile') {
         const { chatId, messageId, key, position, output } = args[0];

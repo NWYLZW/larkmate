@@ -79,14 +79,14 @@ export async function checkDelegation({ profile, uid, request, file }) {
 }
 
 export async function invokeDelegated({ profile, uid, request, getServices, filePath }) {
-  const fileOp = ['send-file', 'send-image', 'group-avatar-set', 'download-file'].includes(request?.command);
+  const fileOp = ['send-file', 'send-image', 'group-avatar-set', 'download-file', 'sticker-add-file', 'sticker-download'].includes(request?.command);
   if (fileOp && request.service !== 'files') noAccess();
   if (!fileOp && request.service === 'files') noAccess();
   let file;
-  if (['send-file', 'send-image', 'group-avatar-set'].includes(request.command)) {
+  if (['send-file', 'send-image', 'group-avatar-set', 'sticker-add-file'].includes(request.command)) {
     if (!filePath || !nameOk(request.fileName)) fail('INVALID_REQUEST', 'Invalid file transfer.');
     const info = await stat(filePath);
-    if (!info.isFile() || info.size < 1 || info.size > profile.policy.maxFileBytes || (['send-image', 'group-avatar-set'].includes(request.command) && info.size > 10 * 1024 * 1024)) fail('FILE_TOO_LARGE', 'The file exceeds the configured limit.');
+    if (!info.isFile() || info.size < 1 || info.size > profile.policy.maxFileBytes || (['send-image', 'group-avatar-set', 'sticker-add-file'].includes(request.command) && info.size > 10 * 1024 * 1024)) fail('FILE_TOO_LARGE', 'The file exceeds the configured limit.');
     const hash = createHash('sha256'); for await (const chunk of createReadStream(filePath)) hash.update(chunk);
     file = { name: request.fileName, size: info.size, sha256: hash.digest('hex') };
   }
@@ -108,10 +108,10 @@ export async function invokeDelegated({ profile, uid, request, getServices, file
   }
   const client = services.client, o = args[0];
   if (method === 'upload') {
-    try { return { data: await client[rpc.command === 'send-file' ? 'sendFile' : rpc.command === 'send-image' ? 'sendImage' : 'setGroupAvatar']({ chatId: o.chatId, path: filePath }) }; }
+    try { return { data: await client[rpc.command === 'send-file' ? 'sendFile' : rpc.command === 'send-image' ? 'sendImage' : rpc.command === 'sticker-add-file' ? 'addStickerFile' : 'setGroupAvatar'](rpc.command === 'sticker-add-file' ? { path: filePath } : { chatId: o.chatId, path: filePath }) }; }
     catch (error) { if (!(error instanceof FeishuError)) fail('EFFECT_UNKNOWN', 'The delegated write could not be confirmed; inspect before retrying.'); throw error; }
   }
-  return { download: true, client, options: o };
+  return { download: true, client, options: o, command: rpc.command };
 }
 
 // The privileged helper parses one framed request and terminates; it never opens a listening socket.
@@ -128,7 +128,7 @@ export async function serveOne({ input, output, uid, profile, getServices }) {
         try { request = JSON.parse(header.subarray(0, end).toString('utf8')); } catch { fail('INVALID_REQUEST', 'Invalid request.'); }
         data = header.subarray(end + 1); header = null;
         if (!only(request, ['command', 'service', 'method', 'args', 'fileName', 'size'])) fail('INVALID_REQUEST', 'Invalid request.');
-        const upload = ['send-file', 'send-image', 'group-avatar-set'].includes(request.command);
+        const upload = ['send-file', 'send-image', 'group-avatar-set', 'sticker-add-file'].includes(request.command);
         if (upload) {
           if (!nameOk(request.fileName) || !Number.isSafeInteger(request.size) || request.size < 1 || request.size > profile.policy.maxFileBytes || request.size > MAX_FILE) fail('FILE_TOO_LARGE', 'The file exceeds the configured limit.');
           const { size, fileName, ...rpc } = request;
@@ -153,15 +153,19 @@ export async function serveOne({ input, output, uid, profile, getServices }) {
     outcome = await invokeDelegated({ profile, uid, request: rpc, getServices, filePath: path });
     if (!outcome.download) { output.write(JSON.stringify({ ok: true, data: outcome.data }) + '\n'); return; }
     const o = outcome.options;
-    if (!only(o, ['chatId', 'messageId', 'key', 'position']) || !Number.isInteger(o.position) || o.position < 1 || o.position > 2147483647 || typeof o.messageId !== 'string' || typeof o.key !== 'string') fail('INVALID_REQUEST', 'A valid message position and resource are required.');
-    const page = await outcome.client.history({ chatId: o.chatId, start: o.position, limit: 1 });
-    const item = page.items?.[0];
-    if (!item || item.position !== o.position || item.id !== o.messageId || item.resource?.key !== o.key) noAccess();
+    if (outcome.command !== 'sticker-download') {
+      if (!only(o, ['chatId', 'messageId', 'key', 'position']) || !Number.isInteger(o.position) || o.position < 1 || o.position > 2147483647 || typeof o.messageId !== 'string' || typeof o.key !== 'string') fail('INVALID_REQUEST', 'A valid message position and resource are required.');
+      const page = await outcome.client.history({ chatId: o.chatId, start: o.position, limit: 1 });
+      const item = page.items?.[0];
+      if (!item || item.position !== o.position || item.id !== o.messageId || item.resource?.key !== o.key) noAccess();
+    }
     temp = await mkdtemp(join(tmpdir(), 'larkmate-os-transfer-')); path = join(temp, 'download');
-    const result = await outcome.client.downloadFile({ chatId: o.chatId, messageId: o.messageId, key: o.key, output: path, maxBytes: profile.policy.maxFileBytes });
+    const result = outcome.command === 'sticker-download'
+      ? await outcome.client.downloadSticker({ stickerId: o.stickerId, output: path, maxBytes: profile.policy.maxFileBytes })
+      : await outcome.client.downloadFile({ chatId: o.chatId, messageId: o.messageId, key: o.key, output: path, maxBytes: profile.policy.maxFileBytes });
     const info = await stat(path);
     if (info.size !== result.bytes || info.size > profile.policy.maxFileBytes) fail('DOWNLOAD_INCOMPLETE', 'The downloaded file is incomplete.');
-    output.write(JSON.stringify({ ok: true, size: info.size }) + '\n');
+    output.write(JSON.stringify({ ok: true, size: info.size, ...(outcome.command === 'sticker-download' ? { extension: result.extension } : {}) }) + '\n');
     started = true;
     for await (const chunk of createReadStream(path)) if (!output.write(chunk)) await new Promise(resolve => output.once('drain', resolve));
   } catch (error) {

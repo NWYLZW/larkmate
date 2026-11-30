@@ -10,6 +10,7 @@ import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import { FeishuError } from '../src/errors.js';
 import { exportMessages } from '../src/export-messages.js';
+import { exportStickers } from '../src/export-stickers.js';
 import { apiCommands, brokerCall, brokerCommands, brokerProxy, createBrokerToken, loadBrokerToken, loadPolicy, startBroker } from '../src/agent-broker.js';
 import { callOsDelegate, osDelegateProxy } from '../src/os-delegate-client.js';
 import { SidebarFilters } from '../src/sidebar-filters.js';
@@ -48,13 +49,20 @@ function configuredDelegate() {
   if (owner && (configuredBroker() || configuredBrokerToken() || program.opts().credentialsFile)) throw new FeishuError('DELEGATE_CONFIG_INVALID', 'Do not combine OS delegation with broker or credentials options.');
   return owner ? { owner, launcher } : null;
 }
-function proxy(service) {
+function proxy(service, command) {
   const delegate = configuredDelegate();
-  if (delegate) return osDelegateProxy(delegate.owner, delegate.launcher, service, () => activeCommand);
+  if (delegate) return osDelegateProxy(delegate.owner, delegate.launcher, service, () => command || activeCommand);
   const path = configuredBroker();
   if (!path && configuredBrokerToken()) throw new FeishuError('BROKER_CONFIGURATION_INVALID', 'A broker token file was configured without a broker socket.');
   if (path && program.opts().credentialsFile) throw new FeishuError('INVALID_ARGUMENT', 'A broker client cannot select a credentials file.');
-  return path ? brokerProxy(path, service, () => activeCommand, configuredBrokerToken()) : null;
+  return path ? brokerProxy(path, service, () => command || activeCommand, configuredBrokerToken()) : null;
+}
+
+async function stickerExportClient() {
+  const list = proxy('client', 'stickers-list');
+  if (!list) return client();
+  const downloads = proxy('client', 'sticker-download');
+  return { stickerList: () => list.stickerList(), downloadSticker: options => downloads.downloadSticker(options) };
 }
 
 async function controls() {
@@ -471,6 +479,27 @@ program.command('send').description('Send text once as the user; delivery remain
 program.command('emoji-list').description('List available Feishu emoji names and keys.')
   .option('--query <text>', 'filter by emoji name or key')
   .action(async options => output(await (await client()).emojiList({ query: options.query })));
+
+program.command('stickers-list').description('List the current account’s saved individual stickers.')
+  .action(async () => output(await (await client()).stickerList()));
+program.command('sticker-send').description('Send a saved sticker to a chat.')
+  .requiredOption('--chat <id>', 'numeric chat ID').requiredOption('--id <id>', 'saved sticker ID or key')
+  .action(async options => output(await (await client()).sendSticker({ chatId: options.chat, stickerId: options.id })));
+program.command('sticker-add').description('Save an existing sticker key to the account collection.')
+  .requiredOption('--key <key>', 'sticker resource key')
+  .action(async options => output(await (await client()).addSticker({ key: options.key })));
+program.command('sticker-add-file').description('Upload an image as a saved individual sticker.')
+  .requiredOption('--file <path>', 'local PNG, JPEG, GIF or WebP file')
+  .action(async options => output(await (await client()).addStickerFile({ path: options.file })));
+program.command('sticker-remove').description('Remove a saved individual sticker.')
+  .requiredOption('--id <id>', 'saved sticker ID or key')
+  .action(async options => output(await (await client()).removeSticker({ stickerId: options.id })));
+program.command('sticker-download').description('Download a saved sticker in its original format.')
+  .requiredOption('--id <id>', 'saved sticker ID or key').requiredOption('--output <path>', 'new output file')
+  .action(async options => output(await (await client()).downloadSticker({ stickerId: options.id, output: options.output })));
+program.command('stickers-export').description('Download saved stickers and a manifest to a new directory.')
+  .requiredOption('--output <dir>', 'new output directory').option('--limit <number>', 'maximum number to export')
+  .action(async options => output(await exportStickers(await stickerExportClient(), { output: options.output, ...(options.limit != null ? { limit: Number(options.limit) } : {}) })));
 
 program.command('send-rich').description('Send structured text, links, mentions and emoji from JSON.')
   .requiredOption('--chat <id>', 'numeric chat ID')

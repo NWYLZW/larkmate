@@ -55,6 +55,8 @@ LarkMate 可以由持有 Cookie 的账户启动本地代理，再让 Agent 使�
 
 `send-file`、`send-image` 与 `download-file` 均可单独加入 `allow` 列表，并受 `chatIds` 约束。发送时，由 Agent 进程读取本地文件并传输内容；下载时，由 Agent 进程创建输出文件。代理不接受 Agent 指定的代理端本地路径，而是在私有临时目录中处理中转文件，并在正常结束或失败时将其删除。若进程异常终止，可能会遗留临时文件，因此部署方应保护并按需清理代理账户的临时目录。
 
+收藏表情属于账号级资源：`stickers-list`、`sticker-add`、`sticker-add-file`、`sticker-remove` 和 `sticker-download` 均需在 `allow` 中分别授权并开启 `allowGlobal`。`sticker-send` 另按 `chatIds` 限制目标会话。批量导出使用 `stickers-list` 和 `sticker-download`；上传和下载由调用方读写自己的文件，代理校验下载的表情属于当前账号的收藏，并应用 `maxFileBytes`。
+
 如需限制 Agent 可访问的本地目录，部署方应通过配置 Agent 的系统账户或容器权限来实现。策略文件中的会话与大小限制不会约束 Agent 自身的文件系统，也无法阻止其向代理发送已读取的数据。请仅向 Agent 挂载或开放其业务所需的目录，禁止其读取 Cookie 及其他敏感文件。
 
 在受限代理模式下执行下载时，须提供 `history` 返回的消息 `position`、消息 ID 与资源键。代理会重新读取该会话的对应位置，仅在三者完全匹配时才执行下载；若无法核对，则会拒绝请求。普通直连模式不要求提供 `--position`。

@@ -4,6 +4,7 @@ import { shortId } from './gateway.js';
 import { downloadFile } from './download.js';
 import { randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
+import { buildRichText, readRichText } from './rich-text.js';
 
 function ids(values, label) {
   if (!Array.isArray(values)) throw new FeishuError('INVALID_ARGUMENT', `${label} must be a list.`);
@@ -300,12 +301,13 @@ export class LarkMateClient {
     catch { throw new FeishuError('INVALID_RESPONSE', 'The history page was unreadable.'); }
     const requested = new Set(positions);
     const items = Object.entries(data.messages || {}).filter(([position]) => requested.has(Number(position))).map(([position, message]) => {
-      let text = null;
+      let text = null, title = null, segments = [], textIncomplete = ![2, 4].includes(message.type) || !message.content?.length;
       if (message.content?.length && (message.type === 4 || message.type === 2)) {
         try {
           const content = this.gateway.decode(message.type === 4 ? 'TextContent' : 'PostContent', message.content);
-          text = content.richText?.innerText || content.text || null;
-        } catch { /* Keep unsupported or undecodable content explicitly unknown. */ }
+          ({ text, segments, textIncomplete } = readRichText(this.gateway, content.richText, content.text));
+          if (message.type === 2) title = content.title || null;
+        } catch { textIncomplete = true; }
       }
       let resource = null;
       if (message.content?.length && (message.type === 3 || message.type === 5)) {
@@ -317,7 +319,7 @@ export class LarkMateClient {
         } catch { /* Leave unknown resources unparsed. */ }
       }
       return { id: String(message.id || ''), position: Number(position), rootId: message.rootId || null, parentId: message.parentId || null,
-        senderId: message.fromId || '', type: message.type, text,
+        senderId: message.fromId || '', type: message.type, title, text, segments, textIncomplete,
         createTime: Object.hasOwn(message, 'createTime') ? String(message.createTime) : null, resource };
     }).sort((a, b) => a.position - b.position);
     return { items, requestedPositions: positions.length,
@@ -333,14 +335,15 @@ export class LarkMateClient {
       if (value != null && (!Number.isSafeInteger(value) || value < 0)) throw new FeishuError('INVALID_ARGUMENT', label + ' must be a Unix timestamp in seconds.');
     }
     if (after != null && before != null && after > before) throw new FeishuError('INVALID_ARGUMENT', 'after must not be later than before.');
-    let next = start, pageLimit = limit, nextLimit = null, scanned = 0, omittedPositions = 0, missingTimestamps = 0, items = [];
+    let next = start, pageLimit = limit, nextLimit = null, scanned = 0, omittedPositions = 0, missingTimestamps = 0, incompleteText = 0, items = [];
     for (let i = 0; i < pages; i++) {
       const page = await this.history({ chatId, limit: pageLimit, start: next });
       scanned += page.requestedPositions || 0;
       omittedPositions += page.omittedPositions || 0;
       items.push(...page.items.filter(item => {
         if (sender && item.senderId !== sender) return false;
-        if (query && !(item.text || '').includes(query)) return false;
+        if (item.textIncomplete) incompleteText++;
+        if (query && !(item.text || '').includes(query) && !(item.title || '').includes(query)) return false;
         if (after != null || before != null) {
           if (item.createTime == null) { missingTimestamps++; return false; }
           const time = Number(item.createTime);
@@ -355,7 +358,7 @@ export class LarkMateClient {
       if (next == null) break;
     }
     items.sort((a, b) => a.position - b.position);
-    return { items, scannedPositions: scanned, omittedPositions, missingTimestamps, nextStart: next ?? null, nextLimit, filterScope: 'scanned_positions_only' };
+    return { items, scannedPositions: scanned, omittedPositions, missingTimestamps, incompleteText, nextStart: next ?? null, nextLimit, filterScope: 'scanned_positions_only' };
   }
 
   async sendFile({ chatId, path }) {
@@ -495,7 +498,7 @@ export class LarkMateClient {
           let text = null;
           if (m.content?.length && (m.type === 4 || m.type === 2)) {
             const body = this.gateway.decode(m.type === 4 ? 'TextContent' : 'PostContent', m.content);
-            text = body.richText?.innerText || body.text || null;
+            text = readRichText(this.gateway, body.richText, body.text).text;
           }
           message = { id: m.id || null, chatId: m.chatId || null, senderId: m.fromId || null, type: m.type, text };
         } catch { /* Keep the favorite ID if its content type is not understood. */ }
@@ -518,7 +521,7 @@ export class LarkMateClient {
     const dictionary = {};
     const markers = new Map();
     for (const mention of mentions) {
-      requireNumericId(mention.id, 'mention ID');
+      if (mention.id !== 'all') requireNumericId(mention.id, 'mention ID');
       const marker = `@${requireText(mention.name, 'mention name')}`;
       if (markers.has(marker) && markers.get(marker) !== mention.id) throw new FeishuError('INVALID_ARGUMENT', 'A mention name cannot identify multiple users.');
       markers.set(marker, mention.id);
@@ -554,6 +557,23 @@ export class LarkMateClient {
       ...(replyTo ? { parentId: replyTo, rootId: replyRoot || replyTo } : {}),
       content: { richText: { elementIds, innerText: text, elements: { dictionary }, atIds } },
     }, { version: '8.5.0', mutating: true, operation: 'send' });
+    return { status: 'submitted_unconfirmed', chatId, cid, requestId: response.requestId };
+  }
+
+  async sendRich({ chatId, segments, title, replyTo, replyRoot }) {
+    requireInt64Id(chatId, 'chat ID');
+    if (title != null) requireText(title, 'title');
+    if (replyTo) requireInt64Id(replyTo, 'reply message ID');
+    if (replyRoot) requireInt64Id(replyRoot, 'reply root ID');
+    if (replyRoot && !replyTo) throw new FeishuError('INVALID_ARGUMENT', 'reply-root requires reply-to.');
+    await this.gateway.authenticate();
+    const richText = buildRichText(this.gateway, segments);
+    const cid = shortId();
+    const response = await this.gateway.call(5, 'PutMessageRequest', {
+      type: title == null ? 4 : 2, chatId, cid, isNotified: true, version: 1,
+      ...(replyTo ? { parentId: replyTo, rootId: replyRoot || replyTo } : {}),
+      content: { ...(title == null ? {} : { title }), richText },
+    }, { version: '8.5.0', mutating: true, operation: 'send-rich' });
     return { status: 'submitted_unconfirmed', chatId, cid, requestId: response.requestId };
   }
 

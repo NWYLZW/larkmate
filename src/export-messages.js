@@ -1,6 +1,22 @@
 import { open } from 'node:fs/promises';
 import { FeishuError } from './errors.js';
 
+function messageBody(item) {
+  let body = item.text ?? (item.resource ? JSON.stringify(item.resource) : `[无法解析的消息类型 ${item.type}]`);
+  if (!item.textIncomplete && item.segments?.some(segment => segment.type === 'link' && segment.url)) {
+    body = item.segments.map(segment => {
+      if (segment.type !== 'link' || !segment.url) return segment.text || '';
+      try {
+        const url = new URL(segment.url);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return segment.text || '';
+        const text = (segment.text || segment.url).replace(/[\\\[\]]/g, '\\$&');
+        return `[${text}](${segment.url.replace(/\)/g, '%29').replace(/\(/g, '%28').replace(/\s/g, '%20')})`;
+      } catch { return segment.text || ''; }
+    }).join('');
+  }
+  return item.title ? `${item.title}\n${body}` : body;
+}
+
 // Stream newest pages first, so even very large conversations need only one page in memory.
 export async function exportMessages(client, { chatId, output, format = 'markdown', sender, query, after, before, start, maxPages, limit = 100 } = {}) {
   if (typeof output !== 'string' || !output) throw new FeishuError('INVALID_ARGUMENT', 'An output path is required.');
@@ -15,7 +31,7 @@ export async function exportMessages(client, { chatId, output, format = 'markdow
   try { handle = await open(output, 'wx', 0o600); }
   catch (error) { throw new FeishuError('EXPORT_WRITE_FAILED', error.code === 'EEXIST' ? 'Output file already exists; choose a new path.' : 'Could not create the output file.'); }
   const metadata = { chatId, sender: sender || null, query: query || null, after: after ?? null, before: before ?? null, start: start ?? null, order: 'newest_first' };
-  let next = start, pages = 0, count = 0, scannedPositions = 0, omittedPositions = 0, missingTimestamps = 0;
+  let next = start, pages = 0, count = 0, scannedPositions = 0, omittedPositions = 0, missingTimestamps = 0, incompleteText = 0;
   try {
     await handle.writeFile(format === 'jsonl' ? `${JSON.stringify({ kind: 'metadata', ...metadata })}\n` : `# 消息导出\n\n筛选条件：\`${JSON.stringify(metadata)}\`\n\n`);
     do {
@@ -24,6 +40,7 @@ export async function exportMessages(client, { chatId, output, format = 'markdow
       scannedPositions += page.scannedPositions;
       omittedPositions += page.omittedPositions;
       missingTimestamps += page.missingTimestamps;
+      incompleteText += page.incompleteText || 0;
       const chunks = [];
       for (const item of page.items.reverse()) {
         count++;
@@ -31,7 +48,7 @@ export async function exportMessages(client, { chatId, output, format = 'markdow
         else {
           const timestamp = item.createTime != null && Number.isFinite(Number(item.createTime)) && Math.abs(Number(item.createTime)) < 8640000000000
             ? new Date(Number(item.createTime) * 1000).toISOString() : '时间未知';
-          const body = item.text ?? (item.resource ? JSON.stringify(item.resource) : `[无法解析的消息类型 ${item.type}]`);
+          const body = messageBody(item);
           chunks.push(`## ${timestamp} · 发送者 ${item.senderId || '未知'}\n\n消息 ID：${item.id || '未知'} · 位置：${item.position}\n\n${String(body).split('\n').map(line => `> ${line}`).join('\n')}\n\n`);
         }
       }
@@ -39,7 +56,7 @@ export async function exportMessages(client, { chatId, output, format = 'markdow
       next = page.nextStart;
       limit = page.nextLimit;
     } while (next != null && (maxPages == null || pages < maxPages));
-    const summary = { output, format, count, pages, scannedPositions, omittedPositions, missingTimestamps, reachedBeginning: next == null, nextStart: next ?? null, nextLimit: limit ?? null };
+    const summary = { output, format, count, pages, scannedPositions, omittedPositions, missingTimestamps, incompleteText, reachedBeginning: next == null, nextStart: next ?? null, nextLimit: limit ?? null };
     await handle.writeFile(format === 'jsonl' ? `${JSON.stringify({ kind: 'summary', ...summary })}\n` : `---\n\n导出统计：\`${JSON.stringify(summary)}\`\n`);
     return summary;
   } catch (error) {

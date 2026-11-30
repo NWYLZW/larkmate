@@ -48,16 +48,16 @@ export function filterMatches(f,event,selfId) {
     : f.chatNames.includes(event.chatName)||f.chatRegex.some(r=>typeof event.chatName==='string'&&r.test(event.chatName));
   const senderMatch=f.senderIds.includes(event.senderId) ? true : (f.senderNames.length||f.senderRegex.length) && !event.senderName ? null
     : f.senderNames.includes(event.senderName)||f.senderRegex.some(r=>typeof event.senderName==='string'&&r.test(event.senderName));
-  const text=typeof event.text==='string'?event.text:'';
+  const texts=[event.text,event.title].filter(value=>typeof value==='string');
   const and=values=>values.includes(false)?false:values.includes(null)?null:true;
   const or=values=>values.includes(true)?true:values.includes(null)?null:false;
   const not=value=>value===null?null:!value;
   const incomplete=event.textIncomplete===true;
   return and([!chatSpecified?true:chatMatch,!senderSpecified?true:senderMatch,!f.types.length||f.types.includes(event.type),
     !f.excludeSelf||!!(selfId&&typeof event.senderId==='string'&&event.senderId!==selfId),
-    !textSpecified?true:incomplete?null:f.contains.some(x=>text.includes(x))||f.textRegex.some(r=>r.test(text)),
-    !f.excludeContains.length?true:incomplete?null:!f.excludeContains.some(x=>text.includes(x)),
-    !f.excludeTextRegex.length?true:incomplete?null:!f.excludeTextRegex.some(r=>r.test(text)),
+    !textSpecified?true:incomplete?null:f.contains.some(x=>texts.some(text=>text.includes(x)))||f.textRegex.some(r=>texts.some(text=>r.test(text))),
+    !f.excludeContains.length?true:incomplete?null:!f.excludeContains.some(x=>texts.some(text=>text.includes(x))),
+    !f.excludeTextRegex.length?true:incomplete?null:!f.excludeTextRegex.some(r=>texts.some(text=>r.test(text))),
     !f.anyOf.length?true:or(f.anyOf.map(x=>filterMatches(x,event,selfId))),
     and(f.allOf.map(x=>filterMatches(x,event,selfId))),f.not?not(filterMatches(f.not,event,selfId)):true]);
 }

@@ -22,6 +22,8 @@ larkmate messages-export --chat "$CHAT_ID" --sender "$MEMBER_ID" --after 1700000
 
 `chats` 默认读取收件箱的一页，不是全部历史会话。`--type`、`--state` 只过滤当前页，`--scope done` 查询已完成分组；`boxes` 用 `--parent` 单独读取，`nextCursor` 用于翻页。`history` 每页最多 100 个位置，`--pages` 最多 100 页；`--query`、`--sender`、`--after`、`--before` 只过滤已扫描的位置，不是全量搜索。`omittedPositions` 是没有返回的位置数，不是消息数；部分消息类型可能没有可解析正文。
 
+历史消息的 `segments` 保留文本、提及用户和链接，`title` 是带标题消息的标题；`textIncomplete` 表示正文未能完整解析，汇总中的 `incompleteText` 是此类消息数。
+
 `search-messages` 用于在当前用户可访问的会话范围内进行跨会话搜索，可使用 `nextCursor` 配合相同的查询条件继续翻页；具体搜索范围和结果由飞书服务决定。`message-link` 返回飞书生成的原生消息链接。`download-file` 根据 `history` 返回的资源键将文件或图片下载至新文件，不会覆盖已有文件；若下载中断，输出文件将不完整。`favorites` 用于读取收藏列表首页，其中 `hasMore` 表示可能仍有未返回的收藏。
 
 使用受限代理或系统用户委托下载时，还须传入目标消息的 `--position`，取值为 `history` 返回的 `position`；执行器会核验消息和资源是否属于授权会话。文件大小受策略的 `maxFileBytes` 限制。

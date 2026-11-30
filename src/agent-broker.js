@@ -51,7 +51,7 @@ const routes = {
   'message-forward': ['client', 'forwardMessage', 'allChats'], 'message-recall': ['client', 'recallMessage', 'allChats'],
   'favorite-add': ['client', 'favoriteMessage', 'allChats'], 'favorite-remove': ['client', 'removeFavorite', 'allChats'],
   'reaction-add': ['client', 'reaction', 'reactionAdd'], 'reaction-remove': ['client', 'reaction', 'reactionRemove'],
-  send: ['client', 'send', 'send'],
+  send: ['client', 'send', 'send'], 'send-rich': ['client', 'sendRich', 'send'],
   pin: ['controls', 'pin', 'chatTrue'], unpin: ['controls', 'pin', 'chatFalse'],
   mark: ['controls', 'mark', 'chatTrue'], unmark: ['controls', 'mark', 'chatFalse'],
   mute: ['controls', 'setMute', 'chatTrue'], unmute: ['controls', 'setMute', 'chatFalse'],
@@ -64,7 +64,7 @@ const routes = {
   'group-avatar-set': ['files', 'upload', 'file'],
   'download-file': ['files', 'download', 'file'],
 };
-const writes = new Set(['send', 'pin', 'unpin', 'mark', 'unmark', 'mute', 'unmute', 'done', 'inbox', 'box', 'unbox', 'read', 'unread', 'chat-preferences-set', 'chat-clear-history', 'contact-alias-set', 'contact-note-set', 'group-nickname-set', 'group-avatar-set',
+const writes = new Set(['send', 'send-rich', 'pin', 'unpin', 'mark', 'unmark', 'mute', 'unmute', 'done', 'inbox', 'box', 'unbox', 'read', 'unread', 'chat-preferences-set', 'chat-clear-history', 'contact-alias-set', 'contact-note-set', 'group-nickname-set', 'group-avatar-set',
   'label-create', 'label-rename', 'label-delete', 'label-add', 'label-remove', 'chat-open', 'group-create', 'group-invite',
   'group-update', 'group-dissolve', 'group-bot-protection', 'group-settings-set', 'group-admin-add', 'group-admin-remove', 'group-remove', 'group-leave', 'group-owner', 'group-post-set', 'group-link', 'group-request-approve', 'group-request-reject', 'message-edit', 'message-forward', 'message-recall', 'favorite-add',
   'favorite-remove', 'reaction-add', 'reaction-remove', 'minutes-request-access', 'send-file', 'send-image', 'sidebar-set', 'task-create', 'task-update', 'task-complete', 'task-reopen', 'task-delete', 'event-create', 'event-update', 'event-delete', 'event-share', 'event-reply', 'calendar-create', 'calendar-update', 'calendar-delete', 'calendar-subscribe', 'calendar-unsubscribe']);
@@ -159,7 +159,7 @@ export function authorize(policy, request) {
   }
   if (scope === 'chatObject' || scope === 'send') {
     if (args.length !== 1 || !object(args[0]) || !chatAllowed(args[0].chatId)) denied();
-    const keys = scope === 'send' ? ['chatId', 'text', 'mentions', 'replyTo', 'replyRoot']
+    const keys = scope === 'send' ? (method === 'sendRich' ? ['chatId', 'segments', 'title', 'replyTo', 'replyRoot'] : ['chatId', 'text', 'mentions', 'replyTo', 'replyRoot'])
       : method === 'historyPages' ? ['chatId', 'limit', 'start', 'pages', 'query', 'sender', 'after', 'before']
         : method === 'members' ? ['chatId', 'cursor', 'offset', 'limit']
           : method === 'updateGroup' ? ['chatId', 'name', 'description']
@@ -178,7 +178,8 @@ export function authorize(policy, request) {
                           : method === 'history' ? ['chatId','cursor','count'] : ['chatId', 'botId'];
     if (!only(args[0], keys)) denied();
     // A reply ID may refer to another chat, and mentions can notify additional users.
-    if (scope === 'send' && !policy.allowAllChats && (args[0].replyTo || args[0].replyRoot || (args[0].mentions?.length ?? 0) !== 0)) denied();
+    if (scope === 'send' && method === 'sendRich' && !Array.isArray(args[0].segments)) denied();
+    if (scope === 'send' && !policy.allowAllChats && (args[0].replyTo || args[0].replyRoot || (args[0].mentions?.length ?? 0) !== 0 || (args[0].segments?.some(segment => segment?.type === 'mention') ?? false))) denied();
   }
   if (scope === 'minute') {
     if (args.length < 1 || args.length > 2 || typeof args[0] !== 'string') denied();

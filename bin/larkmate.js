@@ -455,7 +455,7 @@ program.command('messages-export').description('Export a conversation to a local
 program.command('send').description('Send text once as the user; delivery remains unconfirmed.')
   .requiredOption('--chat <id>', 'numeric chat ID')
   .requiredOption('--text <text>', 'message text')
-  .option('--mention <id:name>', 'mention a numeric user or bot ID; repeatable', collect, [])
+  .option('--mention <id:name>', 'mention a numeric user or bot ID, or all for everyone; repeatable', collect, [])
   .option('--reply-to <id>', 'reply to a numeric message ID')
   .option('--reply-root <id>', 'root ID when replying to an existing reply')
   .action(async options => {
@@ -465,6 +465,19 @@ program.command('send').description('Send text once as the user; delivery remain
       return { id: value.slice(0, colon), name: value.slice(colon + 1) };
     });
     output(await (await client()).send({ chatId: options.chat, text: options.text, mentions, replyTo: options.replyTo, replyRoot: options.replyRoot }));
+  });
+
+program.command('send-rich').description('Send structured text, links and mentions from JSON.')
+  .requiredOption('--chat <id>', 'numeric chat ID')
+  .requiredOption('--json <path>', 'JSON file or - for standard input')
+  .option('--reply-to <id>', 'reply to a numeric message ID')
+  .option('--reply-root <id>', 'root ID when replying to an existing reply')
+  .action(async options => {
+    const input = await readJson(options.json);
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['segments', 'title'].includes(k))) {
+      throw new FeishuError('INVALID_ARGUMENT', 'JSON must contain segments and an optional title.');
+    }
+    output(await (await client()).sendRich({ chatId: options.chat, segments: input.segments, title: input.title, replyTo: options.replyTo, replyRoot: options.replyRoot }));
   });
 
 program.command('send-file').description('Upload and send a local file as the user.')

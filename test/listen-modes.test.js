@@ -142,3 +142,11 @@ test('ID alternatives still match when name lookup fails, but unknown negations 
  assert.equal(filterMatches(compileFilter({not:{contains:'secret'}}),{text:'partial',textIncomplete:true},'9'),null);
  assert.equal(filterMatches(compileFilter({anyOf:[{senderIds:['7']},{textRegex:'secret'}]}),{senderId:'7',textIncomplete:true},'9'),true);
 });
+
+test('message text filters include a post title without changing body regex anchors', async () => {
+  const {compileFilter,filterMatches}=await import('../src/listen-filter.js');
+  const event={title:'发布计划',text:'正文',textIncomplete:false};
+  assert.equal(filterMatches(compileFilter({contains:'发布'}),event,'9'),true);
+  assert.equal(filterMatches(compileFilter({textRegex:'^正文$'}),event,'9'),true);
+  assert.equal(filterMatches(compileFilter({excludeContains:'发布'}),event,'9'),false);
+});

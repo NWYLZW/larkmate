@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { FeishuError, requireInt64Id } from './errors.js';
 import { LarkMateClient } from './client.js';
+import { readRichText } from './rich-text.js';
 
 const MAX_FRAME = 8 * 1024 * 1024;
 const asString = x => x == null ? null : String(x);
@@ -65,26 +66,16 @@ export function decodePush(gateway, bytes) {
 }
 
 function formatMessage(gateway, m) {
-  let text = null, textIncomplete = false;
+  let text = null, title = null, segments = [], textIncomplete = ![2, 4].includes(m.type) || !m.content?.length;
   if (m.content?.length && [2, 4].includes(m.type)) {
     try {
       const c = gateway.decode(m.type === 4 ? 'TextContent' : 'PostContent', m.content);
-      text = c.richText?.innerText || c.text || null;
-      if (!text && c.richText?.elementIds?.length) {
-        let pieces = [];
-        for (const id of c.richText.elementIds) {
-          const element = c.richText.elements?.dictionary?.[id];
-          if (element && [1,5].includes(element.tag)) {
-            const property = gateway.decode(element.tag === 1 ? 'TextProperty' : 'AtProperty', element.property);
-            if (typeof property.content === 'string') pieces.push(property.content); else textIncomplete = true;
-          } else textIncomplete = true;
-        }
-        text = pieces.join('') || null;
-      }
+      ({ text, segments, textIncomplete } = readRichText(gateway, c.richText, c.text));
+      if (m.type === 2) title = c.title || null;
     } catch { textIncomplete = true; }
   }
   return { kind:'message', id:asString(m.id), chatId:asString(m.chatId), senderId:asString(m.fromId), position:Number.isInteger(m.position)?m.position:null,
-    type:m.type, text, textIncomplete, createTime:asString(m.createTime), rootId:asString(m.rootId), parentId:asString(m.parentId) };
+    type:m.type, title, text, segments, textIncomplete, createTime:asString(m.createTime), rootId:asString(m.rootId), parentId:asString(m.parentId) };
 }
 
 export async function listen({ gateway, chatIds = [], output = process.stdout, log = process.stderr, signal, WebSocketImpl = WebSocket }) {

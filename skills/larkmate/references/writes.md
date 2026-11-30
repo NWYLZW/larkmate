@@ -6,6 +6,8 @@
 larkmate send --chat "$CHAT_ID" --text '消息内容'
 larkmate send --chat "$CHAT_ID" --text '回复内容' --reply-to "$MESSAGE_ID"
 larkmate send --chat "$CHAT_ID" --text '@名称 消息内容' --mention "$MEMBER_ID:名称"
+larkmate send --chat "$CHAT_ID" --text '@所有人 消息内容' --mention 'all:所有人'
+larkmate send-rich --chat "$CHAT_ID" --json ./message.json
 larkmate send-file --chat "$CHAT_ID" --file ./report.pdf
 larkmate send-image --chat "$CHAT_ID" --file ./image.png
 larkmate message-edit --message "$MESSAGE_ID" --text '修改后的文本'
@@ -18,6 +20,14 @@ larkmate favorite-remove --favorite "$FAVORITE_ID"
 ```
 
 同一用户只需提供一次 `--mention`，正文中所有匹配的提及都会生效。
+
+`send-rich` 的 JSON 使用 `segments` 数组，支持文本、链接和用户提及；可选 `title` 用于发送带标题的消息：
+
+```json
+{"title":"标题","segments":[{"type":"text","text":"请查看 "},{"type":"link","text":"参考链接","url":"https://example.com/"},{"type":"text","text":" "},{"type":"mention","text":"@名称","userId":"123"}]}
+```
+
+`userId` 使用飞书网页数字 ID；`all` 表示 @所有人，受群权限限制。代理、系统用户委托或 API key 需允许 `send-rich`；在现有策略中，带提及或引用的发送还需要全部会话授权。
 
 文件须为非空普通文件且不超过 100 MiB。`accepted` 表示服务器返回相应 ID，`submitted_unconfirmed` 表示未可靠确认接收；不确定时先检查实际状态再决定是否重试。
 

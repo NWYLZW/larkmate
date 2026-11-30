@@ -130,3 +130,23 @@ test('an aborted listener does not open a socket after delayed ticket acquisitio
  const result=listen({gateway:g,output,log:logs,signal:controller.signal,WebSocketImpl:MockSocket});
  await began;controller.abort();release();await result;assert.equal(sockets,0);
 });
+
+test('listener emits structured mentions and links when server innerText is empty', async () => {
+  const g=await gateway(), controller=new AbortController(), output=new PassThrough(), logs=new PassThrough();
+  const originalInfo=LarkMateClient.prototype.chatInfo, originalHistory=LarkMateClient.prototype.history;
+  LarkMateClient.prototype.chatInfo=async()=>({lastMessagePosition:1}); LarkMateClient.prototype.history=async()=>({items:[],omittedPositions:0});
+  let socket, result='';
+  const richText={elementIds:['m','t','l'],elements:{dictionary:{
+    m:{tag:5,property:g.encode('AtProperty',{userId:'all',content:'@所有人'})},
+    t:{tag:1,property:g.encode('TextProperty',{content:' '})},
+    l:{tag:6,property:g.encode('AnchorProperty',{href:'https://example.com/',textContent:'链接'})},
+  }}};
+  const content=g.encode('TextContent',{richText});
+  const frame=g.encode('Frame',{payload:g.encode('Packet',{cmd:6,payloadType:1,sid:'s',payload:g.encode('PushMessagesRequest',{messages:{'5':{id:'5',chatId:'123',fromId:'7',type:4,content,position:2}}})})});
+  class MockSocket extends EventTarget { constructor(){super();socket=this;this.readyState=1;queueMicrotask(()=>this.dispatchEvent(new Event('open')))} send(){} close(){if(this.readyState===3)return;this.readyState=3;queueMicrotask(()=>this.dispatchEvent(new Event('close')))} deliver(bytes){let e=new Event('message');e.data=bytes;this.dispatchEvent(e)} }
+  logs.on('data',()=>socket.deliver(frame)); output.on('data',chunk=>{result+=chunk;controller.abort()});
+  try { await listen({gateway:g,chatIds:['123'],output,log:logs,signal:controller.signal,WebSocketImpl:MockSocket}); }
+  finally {LarkMateClient.prototype.chatInfo=originalInfo;LarkMateClient.prototype.history=originalHistory;}
+  const msg=JSON.parse(result.trim()); assert.equal(msg.text,'@所有人 链接');
+  assert.equal(msg.segments[0].userId,'all'); assert.equal(msg.segments[2].url,'https://example.com/'); assert.equal(msg.textIncomplete,false);
+});

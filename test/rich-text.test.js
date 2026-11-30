@@ -78,3 +78,44 @@ test('history finds post titles and reports incomplete rich text during filterin
   const page=await new LarkMateClient(g).historyPages({chatId:'5',limit:2,query:'发布'});
   assert.equal(page.items.length,1);assert.equal(page.items[0].title,'发布计划');assert.equal(page.incompleteText,1);
 });
+
+test('inline emoji markers and structured emoji round-trip without changing mentions', async () => {
+  let wire;
+  const g={encode,decode,async authenticate(){},async call(_cmd,type,body){wire=decode(type,encode(type,body));return {packet:{},requestId:'r'}}};
+  const client=new LarkMateClient(g);
+  await client.send({chatId:'5',text:'@A :LAUGH: :LAUGH: 😀',mentions:[{id:'7',name:'A'}],emojis:['LAUGH']});
+  const rich=wire.content.richText;
+  const emojis=rich.elementIds.map(id=>rich.elements.dictionary[id]).filter(x=>x.tag===10);
+  assert.deepEqual(emojis.map(x=>decode('EmotionProperty',x.property).key),['LAUGH','LAUGH']);
+  assert.equal(rich.atIds.length,1);
+  const parsed=readRichText(g,rich);
+  assert.equal(parsed.text,'@A :LAUGH: :LAUGH: 😀');assert.equal(parsed.textIncomplete,false);
+  assert.equal(parsed.segments.filter(x=>x.type==='emoji').length,2);
+  await client.sendRich({chatId:'5',segments:[{type:'text',text:'Hi '},{type:'emoji',key:'LAUGH'}]});
+  assert.equal(wire.content.richText.elementIds.map(id=>wire.content.richText.elements.dictionary[id]).some(x=>x.tag===10),true);
+  await client.send({chatId:'5',text:':+1:',emojis:['+1']});
+  assert.equal(decode('EmotionProperty',wire.content.richText.elements.dictionary[wire.content.richText.elementIds[0]].property).key,'+1');
+  await assert.rejects(client.send({chatId:'5',text:'plain',emojis:['LAUGH']}),{code:'INVALID_ARGUMENT'});
+  await assert.rejects(client.sendRich({chatId:'5',segments:[{type:'emoji',key:'bad emoji'}]}),{code:'INVALID_ARGUMENT'});
+  assert.equal(readRichText(g,{elementIds:['x'],elements:{dictionary:{x:{tag:10,property:new Uint8Array()}}}}).textIncomplete,true);
+});
+
+test('emoji catalog searches localized names and skips deleted entries', async () => {
+  const gateway={decode,async call(command,type,body){assert.equal(command,142);assert.equal(type,'PullEmojiResourcesV2Request');assert.equal(body.needUserTenantResources,true);return {packet:{payload:encode('PullEmojiResourcesV2Response',{emojiResourceSet:[{setSource:1,emojiResources:[{key:'LAUGH',i18nText:{defaultText:'Laugh',i18nTexts:{'zh-CN':'大笑'}}},{key:'OLD',isDeleted:true,i18nText:{defaultText:'Old'}}]}]})}}}};
+  const c=new LarkMateClient(gateway);
+  assert.deepEqual((await c.emojiList({query:'大笑'})).items.map(x=>x.key),['LAUGH']);
+  assert.deepEqual((await c.emojiList({query:'laugh'})).items.map(x=>x.name),['大笑']);
+  assert.equal((await c.emojiList({})).items.length,1);
+  await assert.rejects(c.emojiList({query:'x'.repeat(201)}),{code:'INVALID_ARGUMENT'});
+});
+
+test('a restricted sender can include emoji without gaining mention permission', () => {
+  const policy=parsePolicy({version:1,allow:['send','send-rich'],chatIds:['5']});
+  const send={command:'send',service:'client',method:'send',args:[{chatId:'5',text:':LAUGH:',emojis:['LAUGH']}]};
+  const rich={command:'send-rich',service:'client',method:'sendRich',args:[{chatId:'5',segments:[{type:'emoji',key:'LAUGH'}]}]};
+  assert.doesNotThrow(()=>authorize(policy,send));assert.doesNotThrow(()=>authorize(policy,rich));
+  assert.throws(()=>authorize(policy,{...rich,args:[{chatId:'5',segments:[{type:'mention',userId:'all',text:'@所有人'}]}]}),{code:'POLICY_DENIED'});
+  const list={command:'emoji-list',service:'client',method:'emojiList',args:[{query:'笑'}]};
+  assert.throws(()=>authorize(parsePolicy({version:1,allow:['emoji-list']}),list),{code:'POLICY_DENIED'});
+  assert.doesNotThrow(()=>authorize(parsePolicy({version:1,allow:['emoji-list'],allowGlobal:true}),list));
+});

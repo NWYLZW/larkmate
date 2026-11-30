@@ -456,6 +456,7 @@ program.command('send').description('Send text once as the user; delivery remain
   .requiredOption('--chat <id>', 'numeric chat ID')
   .requiredOption('--text <text>', 'message text')
   .option('--mention <id:name>', 'mention a numeric user or bot ID, or all for everyone; repeatable', collect, [])
+  .option('--emoji <key>', 'turn each :key: marker into a Feishu emoji; repeatable', collect, [])
   .option('--reply-to <id>', 'reply to a numeric message ID')
   .option('--reply-root <id>', 'root ID when replying to an existing reply')
   .action(async options => {
@@ -464,10 +465,14 @@ program.command('send').description('Send text once as the user; delivery remain
       if (colon < 1) throw new FeishuError('INVALID_ARGUMENT', 'A mention must use id:name.');
       return { id: value.slice(0, colon), name: value.slice(colon + 1) };
     });
-    output(await (await client()).send({ chatId: options.chat, text: options.text, mentions, replyTo: options.replyTo, replyRoot: options.replyRoot }));
+    output(await (await client()).send({ chatId: options.chat, text: options.text, mentions, emojis: options.emoji, replyTo: options.replyTo, replyRoot: options.replyRoot }));
   });
 
-program.command('send-rich').description('Send structured text, links and mentions from JSON.')
+program.command('emoji-list').description('List available Feishu emoji names and keys.')
+  .option('--query <text>', 'filter by emoji name or key')
+  .action(async options => output(await (await client()).emojiList({ query: options.query })));
+
+program.command('send-rich').description('Send structured text, links, mentions and emoji from JSON.')
   .requiredOption('--chat <id>', 'numeric chat ID')
   .requiredOption('--json <path>', 'JSON file or - for standard input')
   .option('--reply-to <id>', 'reply to a numeric message ID')

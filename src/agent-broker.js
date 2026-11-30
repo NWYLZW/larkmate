@@ -10,7 +10,7 @@ import { handleFileRequest, brokerUpload, brokerDownload } from './agent-files.j
 // The socket policy is enforced in this process, never by the calling agent.
 // An explicit mapping prevents callers from reaching arbitrary object methods.
 const routes = {
-  status: ['client', 'status', 'global'], search: ['client', 'search', 'global'],
+  status: ['client', 'status', 'global'], search: ['client', 'search', 'global'], 'emoji-list': ['client', 'emojiList', 'global'],
   'calendars': ['calendar','calendars','global'], 'calendar-search': ['calendar','searchCalendars','global'],
   'calendar-busy': ['calendar','busy','global'], 'calendar-suggest': ['calendar','suggest','global'],
   'calendar-events': ['calendar','events','global'], 'event-get': ['calendar','event','global'], 'calendar-rooms': ['calendar','rooms','global'],
@@ -159,7 +159,7 @@ export function authorize(policy, request) {
   }
   if (scope === 'chatObject' || scope === 'send') {
     if (args.length !== 1 || !object(args[0]) || !chatAllowed(args[0].chatId)) denied();
-    const keys = scope === 'send' ? (method === 'sendRich' ? ['chatId', 'segments', 'title', 'replyTo', 'replyRoot'] : ['chatId', 'text', 'mentions', 'replyTo', 'replyRoot'])
+    const keys = scope === 'send' ? (method === 'sendRich' ? ['chatId', 'segments', 'title', 'replyTo', 'replyRoot'] : ['chatId', 'text', 'mentions', 'emojis', 'replyTo', 'replyRoot'])
       : method === 'historyPages' ? ['chatId', 'limit', 'start', 'pages', 'query', 'sender', 'after', 'before']
         : method === 'members' ? ['chatId', 'cursor', 'offset', 'limit']
           : method === 'updateGroup' ? ['chatId', 'name', 'description']

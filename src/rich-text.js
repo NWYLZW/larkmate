@@ -4,6 +4,11 @@ import { shortId } from './gateway.js';
 const ownKeys = (value, allowed) => value && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).every(key => allowed.includes(key));
 
+export function requireEmojiKey(key) {
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_+.-]{1,128}$/.test(key)) throw new FeishuError('INVALID_ARGUMENT', 'emoji key must be a Feishu emoji name.');
+  return key;
+}
+
 // RichText can contain nested paragraphs, and innerText can be empty even when
 // the element dictionary contains readable text, mentions, or links.
 export function readRichText(gateway, richText, fallback = null) {
@@ -22,6 +27,10 @@ export function readRichText(gateway, richText, fallback = null) {
         const start = segments.length;
         for (const child of element.childIds || []) visit(child);
         if (segments.length > start && !segments.at(-1).text?.endsWith('\n')) segments.push({ type: 'text', text: '\n' });
+      } else if (element.tag === 10) {
+        const property = gateway.decode('EmotionProperty', element.property || new Uint8Array());
+        if (!Object.hasOwn(property, 'key') || !property.key) { incomplete = true; return; }
+        segments.push({ type: 'emoji', key: property.key, text: `:${property.key}:` });
       } else if ([1, 5, 6].includes(element.tag)) {
         const type = element.tag === 1 ? 'TextProperty' : element.tag === 5 ? 'AtProperty' : 'AnchorProperty';
         const property = gateway.decode(type, element.property || new Uint8Array());
@@ -54,8 +63,8 @@ export function buildRichText(gateway, parts) {
   if (!Array.isArray(parts) || parts.length === 0 || parts.length > 1000) throw new FeishuError('INVALID_ARGUMENT', 'segments must contain 1 to 1000 items.');
   const elementIds = [], atIds = [], anchorIds = [], dictionary = {}, texts = [];
   for (const part of parts) {
-    if (!ownKeys(part, ['type', 'text', 'userId', 'url'])) throw new FeishuError('INVALID_ARGUMENT', 'Invalid rich text segment.');
-    const text = part.text;
+    if (!ownKeys(part, ['type', 'text', 'userId', 'url', 'key'])) throw new FeishuError('INVALID_ARGUMENT', 'Invalid rich text segment.');
+    const text = part.type === 'emoji' ? `:${requireEmojiKey(part.key)}:` : part.text;
     if (typeof text !== 'string' || text.length === 0) throw new FeishuError('INVALID_ARGUMENT', 'segment text must not be empty.');
     const id = shortId();
     let tag, property;
@@ -70,6 +79,8 @@ export function buildRichText(gateway, parts) {
       let url; try { url = new URL(part.url); } catch { throw new FeishuError('INVALID_ARGUMENT', 'A link must have an HTTP or HTTPS URL.'); }
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new FeishuError('INVALID_ARGUMENT', 'A link must have an HTTP or HTTPS URL without credentials.');
       tag = 6; property = gateway.encode('AnchorProperty', { href: part.url, content: text, textContent: text }); anchorIds.push(id);
+    } else if (part.type === 'emoji' && ownKeys(part, ['type', 'key'])) {
+      tag = 10; property = gateway.encode('EmotionProperty', { key: part.key });
     } else throw new FeishuError('INVALID_ARGUMENT', 'Unsupported rich text segment.');
     elementIds.push(id); dictionary[id] = { tag, property }; texts.push(text);
   }

@@ -199,6 +199,7 @@ message RichTextElement {
     FIGURE = 4;
     AT = 5;
     A = 6;
+    EMOTION = 10;
   }
 }
 
@@ -212,6 +213,34 @@ message AtProperty {
   optional string userId = 1;
   optional string content = 2;
 }
+
+message EmotionProperty {
+  optional string key = 1;
+}
+
+message PullEmojiResourcesV2Request {
+  map<string, int32> emojiSetId2version = 1;
+  optional bool needUserTenantResources = 2;
+  optional int32 accessType = 3;
+}
+message EmojiI18nText {
+  optional string defaultText = 1;
+  map<string, string> i18nTexts = 2;
+}
+message EmojiResource {
+  optional string key = 1;
+  optional EmojiI18nText i18nText = 2;
+  optional bool isDeleted = 4;
+  repeated string skinKeys = 5;
+  optional string emojiSetId = 7;
+}
+message EmojiResourceSet {
+  optional string setId = 1;
+  optional int32 setSource = 2;
+  repeated EmojiResource emojiResources = 3;
+  optional int32 version = 4;
+}
+message PullEmojiResourcesV2Response { repeated EmojiResourceSet emojiResourceSet = 1; }
 
 // For A (hyperlink) elements.
 message AnchorProperty {

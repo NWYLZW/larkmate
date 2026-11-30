@@ -7,6 +7,8 @@ larkmate send --chat "$CHAT_ID" --text '消息内容'
 larkmate send --chat "$CHAT_ID" --text '回复内容' --reply-to "$MESSAGE_ID"
 larkmate send --chat "$CHAT_ID" --text '@名称 消息内容' --mention "$MEMBER_ID:名称"
 larkmate send --chat "$CHAT_ID" --text '@所有人 消息内容' --mention 'all:所有人'
+larkmate emoji-list --query '大笑'
+larkmate send --chat "$CHAT_ID" --text '你好 :LAUGH:' --emoji LAUGH
 larkmate send-rich --chat "$CHAT_ID" --json ./message.json
 larkmate send-file --chat "$CHAT_ID" --file ./report.pdf
 larkmate send-image --chat "$CHAT_ID" --file ./image.png
@@ -21,11 +23,15 @@ larkmate favorite-remove --favorite "$FAVORITE_ID"
 
 同一用户只需提供一次 `--mention`，正文中所有匹配的提及都会生效。
 
-`send-rich` 的 JSON 使用 `segments` 数组，支持文本、链接和用户提及；可选 `title` 用于发送带标题的消息：
+使用 `emoji-list` 按名称或代码查询可用的飞书原生表情；`send` 的 `--emoji` 可重复指定，每个 `:代码:` 会转成正文表情。普通 Unicode 表情直接写入文本即可。受限代理和 API key 调用 `emoji-list` 时需要允许该命令和全局访问。
+
+`send-rich` 的 JSON 使用 `segments` 数组，支持文本、链接、用户提及和表情；可选 `title` 用于发送带标题的消息：
 
 ```json
 {"title":"标题","segments":[{"type":"text","text":"请查看 "},{"type":"link","text":"参考链接","url":"https://example.com/"},{"type":"text","text":" "},{"type":"mention","text":"@名称","userId":"123"}]}
 ```
+
+表情片段写作 `{"type":"emoji","key":"LAUGH"}`，代码可从 `emoji-list` 获取。
 
 `userId` 使用飞书网页数字 ID；`all` 表示 @所有人，受群权限限制。代理、系统用户委托或 API key 需允许 `send-rich`；在现有策略中，带提及或引用的发送还需要全部会话授权。
 

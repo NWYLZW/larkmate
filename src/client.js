@@ -4,7 +4,7 @@ import { shortId } from './gateway.js';
 import { downloadFile } from './download.js';
 import { randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
-import { buildRichText, readRichText } from './rich-text.js';
+import { buildRichText, readRichText, requireEmojiKey } from './rich-text.js';
 
 function ids(values, label) {
   if (!Array.isArray(values)) throw new FeishuError('INVALID_ARGUMENT', `${label} must be a list.`);
@@ -25,6 +25,26 @@ function decodedPayload(gateway, response, type, operation) {
 
 export class LarkMateClient {
   constructor(gateway) { this.gateway = gateway; }
+
+  async emojiList({ query } = {}) {
+    if (query != null && (typeof query !== 'string' || query.length > 200)) throw new FeishuError('INVALID_ARGUMENT', 'emoji query must be at most 200 characters.');
+    const response = await this.gateway.call(142, 'PullEmojiResourcesV2Request', { needUserTenantResources: true, accessType: 1 },
+      { version: '8.5.0', operation: 'emoji-list' });
+    if (!response.packet.payload?.length) throw new FeishuError('INVALID_RESPONSE', 'No emoji resources were returned.');
+    let data; try { data = this.gateway.decode('PullEmojiResourcesV2Response', response.packet.payload); }
+    catch { throw new FeishuError('INVALID_RESPONSE', 'The emoji resource list was unreadable.'); }
+    const needle = (query || '').trim().toLocaleLowerCase();
+    const items = [];
+    for (const set of data.emojiResourceSet || []) for (const emoji of set.emojiResources || []) {
+      if (!emoji.key || emoji.isDeleted) continue;
+      const names = emoji.i18nText?.i18nTexts || {};
+      const name = names['zh-CN'] || emoji.i18nText?.defaultText || emoji.key;
+      const englishName = names['en-US'] || emoji.i18nText?.defaultText || null;
+      if (needle && ![emoji.key, name, englishName, ...Object.values(names)].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(needle))) continue;
+      items.push({ key: emoji.key, name, englishName, source: ({ 1: 'default', 2: 'tenant', 3: 'other_tenant' })[set.setSource] || 'unknown', skinKeys: emoji.skinKeys || [] });
+    }
+    return { items };
+  }
 
   async contactAlias({ userId }) {
     requireInt64Id(userId, 'user ID');
@@ -508,13 +528,14 @@ export class LarkMateClient {
     return { items, hasMore: !!result.hasMore };
   }
 
-  async send({ chatId, text, mentions = [], replyTo, replyRoot }) {
+  async send({ chatId, text, mentions = [], emojis = [], replyTo, replyRoot }) {
     requireNumericId(chatId, 'chat ID');
     requireText(text, 'text');
     if (replyTo) requireNumericId(replyTo, 'reply message ID');
     if (replyRoot) requireNumericId(replyRoot, 'reply root ID');
     if (replyRoot && !replyTo) throw new FeishuError('INVALID_ARGUMENT', 'reply-root requires reply-to.');
     if (!Array.isArray(mentions)) throw new FeishuError('INVALID_ARGUMENT', 'mentions must be a list.');
+    if (!Array.isArray(emojis)) throw new FeishuError('INVALID_ARGUMENT', 'emojis must be a list.');
     await this.gateway.authenticate();
     const elementIds = [];
     const atIds = [];
@@ -523,9 +544,10 @@ export class LarkMateClient {
     for (const mention of mentions) {
       if (mention.id !== 'all') requireNumericId(mention.id, 'mention ID');
       const marker = `@${requireText(mention.name, 'mention name')}`;
-      if (markers.has(marker) && markers.get(marker) !== mention.id) throw new FeishuError('INVALID_ARGUMENT', 'A mention name cannot identify multiple users.');
-      markers.set(marker, mention.id);
+      if (markers.has(marker) && markers.get(marker).userId !== mention.id) throw new FeishuError('INVALID_ARGUMENT', 'A mention name cannot identify multiple users.');
+      markers.set(marker, { type: 'mention', userId: mention.id });
     }
+    for (const key of emojis) markers.set(`:${requireEmojiKey(key)}:`, { type: 'emoji', key });
     const found = new Set();
     const addText = part => {
       if (!part) return;
@@ -536,20 +558,22 @@ export class LarkMateClient {
     let position = 0;
     while (position < text.length) {
       let next = null;
-      for (const [marker, userId] of markers) {
+      for (const [marker, value] of markers) {
         const index = text.indexOf(marker, position);
-        if (index >= 0 && (!next || index < next.index || index === next.index && marker.length > next.marker.length)) next = { marker, userId, index };
+        if (index >= 0 && (!next || index < next.index || index === next.index && marker.length > next.marker.length)) next = { marker, value, index };
       }
       if (!next) break;
       addText(text.slice(position, next.index));
       const id = shortId();
       elementIds.push(id);
-      atIds.push(id);
-      dictionary[id] = { tag: 5, property: this.gateway.encode('AtProperty', { userId: next.userId, content: next.marker }) };
+      if (next.value.type === 'mention') {
+        atIds.push(id);
+        dictionary[id] = { tag: 5, property: this.gateway.encode('AtProperty', { userId: next.value.userId, content: next.marker }) };
+      } else dictionary[id] = { tag: 10, property: this.gateway.encode('EmotionProperty', { key: next.value.key }) };
       found.add(next.marker);
       position = next.index + next.marker.length;
     }
-    if (found.size !== markers.size) throw new FeishuError('INVALID_ARGUMENT', 'The mention marker is absent from the text.');
+    if (found.size !== markers.size) throw new FeishuError('INVALID_ARGUMENT', 'A mention or emoji marker is absent from the text.');
     addText(text.slice(position));
     const cid = shortId();
     const response = await this.gateway.call(5, 'PutMessageRequest', {

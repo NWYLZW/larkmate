@@ -12,7 +12,7 @@ import { handleFileRequest, brokerUpload, brokerDownload, brokerStickerDownload 
 const routes = {
   status: ['client', 'status', 'global'], search: ['client', 'search', 'global'], 'emoji-list': ['client', 'emojiList', 'global'],
   'stickers-list': ['client', 'stickerList', 'global'], 'sticker-add': ['client', 'addSticker', 'global'],
-  'sticker-remove': ['client', 'removeSticker', 'global'], 'sticker-send': ['client', 'sendSticker', 'chatObject'],
+  'sticker-remove': ['client', 'removeSticker', 'global'], 'sticker-move': ['client', 'moveSticker', 'global'], 'sticker-send': ['client', 'sendSticker', 'chatObject'],
   'calendars': ['calendar','calendars','global'], 'calendar-search': ['calendar','searchCalendars','global'],
   'calendar-busy': ['calendar','busy','global'], 'calendar-suggest': ['calendar','suggest','global'],
   'calendar-events': ['calendar','events','global'], 'event-get': ['calendar','event','global'], 'calendar-rooms': ['calendar','rooms','global'],
@@ -67,7 +67,7 @@ const routes = {
   'download-file': ['files', 'download', 'file'],
   'sticker-add-file': ['files', 'upload', 'globalFile'], 'sticker-download': ['files', 'downloadSticker', 'globalFile'],
 };
-const writes = new Set(['send', 'send-rich', 'sticker-add', 'sticker-add-file', 'sticker-remove', 'sticker-send', 'pin', 'unpin', 'mark', 'unmark', 'mute', 'unmute', 'done', 'inbox', 'box', 'unbox', 'read', 'unread', 'chat-preferences-set', 'chat-clear-history', 'contact-alias-set', 'contact-note-set', 'group-nickname-set', 'group-avatar-set',
+const writes = new Set(['send', 'send-rich', 'sticker-add', 'sticker-add-file', 'sticker-remove', 'sticker-move', 'sticker-send', 'pin', 'unpin', 'mark', 'unmark', 'mute', 'unmute', 'done', 'inbox', 'box', 'unbox', 'read', 'unread', 'chat-preferences-set', 'chat-clear-history', 'contact-alias-set', 'contact-note-set', 'group-nickname-set', 'group-avatar-set',
   'label-create', 'label-rename', 'label-delete', 'label-add', 'label-remove', 'chat-open', 'group-create', 'group-invite',
   'group-update', 'group-dissolve', 'group-bot-protection', 'group-settings-set', 'group-admin-add', 'group-admin-remove', 'group-remove', 'group-leave', 'group-owner', 'group-post-set', 'group-link', 'group-request-approve', 'group-request-reject', 'message-edit', 'message-forward', 'message-recall', 'favorite-add',
   'favorite-remove', 'reaction-add', 'reaction-remove', 'minutes-request-access', 'send-file', 'send-image', 'sidebar-set', 'task-create', 'task-update', 'task-complete', 'task-reopen', 'task-delete', 'event-create', 'event-update', 'event-delete', 'event-share', 'event-reply', 'calendar-create', 'calendar-update', 'calendar-delete', 'calendar-subscribe', 'calendar-unsubscribe']);
@@ -149,6 +149,7 @@ export function authorize(policy, request) {
   if (request.command === 'stickers-list' && args.length !== 0) denied();
   if (request.command === 'sticker-add' && (args.length !== 1 || !only(args[0], ['key']))) denied();
   if (request.command === 'sticker-remove' && (args.length !== 1 || !only(args[0], ['stickerId']))) denied();
+  if (request.command === 'sticker-move' && (args.length !== 1 || !only(args[0], ['stickerId','position']) || typeof args[0].stickerId !== 'string' || !/^[\w.-]{1,200}$/.test(args[0].stickerId) || !Number.isSafeInteger(args[0].position) || args[0].position < 1)) denied();
   if (['calendar-subscribe', 'calendar-unsubscribe'].includes(request.command) && (args.length !== 1 || !object(args[0]) || args[0].subscribe !== (request.command === 'calendar-subscribe'))) denied();
   if (['group-request-approve', 'group-request-reject'].includes(request.command) && (args.length !== 1 || !object(args[0]) || args[0].approve !== (request.command === 'group-request-approve'))) denied();
   if (['group-admin-add', 'group-admin-remove'].includes(request.command) && (args.length !== 1 || !object(args[0]) || args[0].enabled !== (request.command === 'group-admin-add'))) denied();

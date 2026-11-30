@@ -494,6 +494,9 @@ program.command('sticker-add-file').description('Upload an image as a saved indi
 program.command('sticker-remove').description('Remove a saved individual sticker.')
   .requiredOption('--id <id>', 'saved sticker ID or key')
   .action(async options => output(await (await client()).removeSticker({ stickerId: options.id })));
+program.command('sticker-move').description('Move a saved sticker to a position in the collection.')
+  .requiredOption('--id <id>', 'saved sticker ID or key').requiredOption('--position <number>', '1-based position')
+  .action(async options => output(await (await client()).moveSticker({ stickerId: options.id, position: Number(options.position) })));
 program.command('sticker-download').description('Download a saved sticker in its original format.')
   .requiredOption('--id <id>', 'saved sticker ID or key').requiredOption('--output <path>', 'new output file')
   .action(async options => output(await (await client()).downloadSticker({ stickerId: options.id, output: options.output })));

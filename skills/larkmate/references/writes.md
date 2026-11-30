@@ -33,11 +33,12 @@ larkmate sticker-send --chat "$CHAT_ID" --id "$STICKER_ID"
 larkmate sticker-add --key "$STICKER_KEY"
 larkmate sticker-add-file --file ./sticker.gif
 larkmate sticker-remove --id "$STICKER_ID"
+larkmate sticker-move --id "$STICKER_ID" --position 1
 larkmate sticker-download --id "$STICKER_ID" --output ./sticker.gif
 larkmate stickers-export --output ./my-stickers
 ```
 
-列表中的 `previewUrl` 可用于识别表情；`history` 的表情消息提供资源键。批量导出要求输出目录不存在，保存原文件并生成带格式和结果的 `manifest.json`；`partial` 表示部分下载失败。受限代理或系统用户委托需要分别授权使用的命令，收藏的查询和管理需要 `allowGlobal`，发送还需要目标会话权限；下载和添加本地文件由调用方读写文件，并受 `maxFileBytes` 限制。批量导出需要同时授权 `stickers-list` 和 `sticker-download`。
+列表中的 `previewUrl` 可用于识别表情；`history` 的表情消息提供资源键。`sticker-move` 的位置从 1 开始，1 表示置顶；移动前检查收藏是否变化，提交后读回结果。若结果未确认，先查询收藏顺序再决定是否重试。批量导出要求输出目录不存在，保存原文件并生成带格式和结果的 `manifest.json`；`partial` 表示部分下载失败。受限代理或系统用户委托需要分别授权使用的命令，收藏的查询和管理需要 `allowGlobal`，发送还需要目标会话权限；下载和添加本地文件由调用方读写文件，并受 `maxFileBytes` 限制。批量导出需要同时授权 `stickers-list` 和 `sticker-download`。
 
 `send-rich` 的 JSON 使用 `segments` 数组，支持文本、链接、用户提及和表情；可选 `title` 用于发送带标题的消息：
 

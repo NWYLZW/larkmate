@@ -29,6 +29,7 @@ function fixture() {
     if(command===5)return {packet:{payload:encode('PutMessageResponse',{message:{id:'888',chatId:body.chatId,type:10}})},requestId:'r'};
     if(command===100){const record={key:body.stickers?.[0]?.key||'new_key',stickerId:'124'};stickers=[record,...stickers];return {packet:{payload:encode('PutStickersResponse',{stickers:[record]})},requestId:'r'}}
     if(command===101){stickers=stickers.filter(x=>x.stickerId!==body.stickers[0].stickerId);return {packet:{payload:encode('DeleteStickersResponse',{})},requestId:'r'}}
+    if(command===102){assert.deepEqual(body.stickers.map(x=>x.position),body.stickers.map((_,i)=>body.stickers.length-1-i));stickers=[...body.stickers].reverse().map((s,i)=>({...s,position:body.stickers.length-1-i}));return {packet:{payload:encode('PatchStickersResponse',{})},requestId:'r'}}
     throw Error('unexpected');
   }};
   return {gateway,calls,setStickers:x=>{stickers=x}};
@@ -45,6 +46,20 @@ test('saved stickers can be listed, sent, added, removed and decoded from messag
   const historyGateway={decode,async call(cmd){if(cmd===64)return {packet:{payload:encode('PullChatsByIdsResponse',{chats:{5:{id:'5',lastMessagePosition:1}}})}};return {packet:{payload:encode('PullMessagesByPositionsResponse',{messages:{1:{id:'888',type:10,content}}})}}}};
   const history=await new LarkMateClient(historyGateway).history({chatId:'5'});assert.equal(history.items[0].resource.stickerId,'123');assert.equal(history.items[0].resource.key,'file_key');
   const empty=fixture();empty.setStickers([]);assert.deepEqual((await new Stickers(empty.gateway).list()).items,[]);
+});
+
+test('moving a sticker preserves other order, detects changes and requires global authorization',async()=>{
+  const f=fixture();f.setStickers([{key:'a',stickerId:'1',position:4},{key:'b',stickerId:'2',position:2},{key:'c',stickerId:'3',position:0}]);
+  const stickers=new Stickers(f.gateway), result=await stickers.move({stickerId:'3',position:1});
+  assert.equal(result.status,'moved');assert.equal(result.from,3);assert.deepEqual((await stickers.list()).items.map(x=>x.id),['3','1','2']);
+  assert.equal((await stickers.move({stickerId:'3',position:1})).status,'unchanged');
+  await assert.rejects(stickers.move({stickerId:'3',position:4}),{code:'INVALID_ARGUMENT'});
+  const policy=parsePolicy({version:1,allow:['sticker-move'],allowGlobal:true});
+  assert.doesNotThrow(()=>authorize(policy,req('sticker-move','client','moveSticker',{stickerId:'3',position:2})));
+  assert.throws(()=>authorize(policy,req('sticker-move','client','moveSticker',{stickerId:'3',position:2,extra:true})),{code:'POLICY_DENIED'});
+  assert.throws(()=>authorize(parsePolicy({version:1,allow:['sticker-move']}),req('sticker-move','client','moveSticker',{stickerId:'3',position:1})),{code:'POLICY_DENIED'});
+  let count=0;const orig=f.gateway.call;f.gateway.call=async (...args)=>{if(args[0]===103&&++count===2)f.setStickers([{key:'z',stickerId:'9'}]);return orig(...args)};
+  await assert.rejects(stickers.move({stickerId:'3',position:2}),{code:'STICKERS_CHANGED'});
 });
 
 test('downloads preserve original bytes and refuse overwrites or oversized responses',async t=>{

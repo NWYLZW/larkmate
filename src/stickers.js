@@ -62,6 +62,27 @@ export class Stickers {
     try {const after=await this.rawList();if(!after.stickers.some(x=>x.stickerId===s.stickerId && x.key===s.key))return {status:'removed',stickerId:s.stickerId||null,requestId:response.requestId};}catch{}
     return {status:'submitted_unconfirmed',stickerId:s.stickerId||null,requestId:response.requestId};
   }
+  async move({stickerId,position}) {
+    if (!validKey(stickerId)) invalid();
+    if (!Number.isSafeInteger(position) || position < 1) throw new FeishuError('INVALID_ARGUMENT','Position must be a positive integer.');
+    const before=await this.rawList(), items=before.stickers;
+    if (position>items.length) throw new FeishuError('INVALID_ARGUMENT','Position exceeds the sticker collection size.');
+    const matches=items.filter(s=>s.stickerId===stickerId||s.key===stickerId);
+    if(matches.length!==1)throw new FeishuError(matches.length?'AMBIGUOUS':'NOT_FOUND',matches.length?'Multiple stickers matched; use their IDs.':'Sticker not found in the current account collection.');
+    const ids=items.map(s=>s.stickerId);
+    if(ids.some(id=>!validKey(id))||new Set(ids).size!==ids.length)throw new FeishuError('INVALID_RESPONSE','The collection does not have unique sticker IDs; refusing to reorder.');
+    if(items.some((s,i)=>!Object.hasOwn(s,'position')||!Number.isInteger(s.position)||s.position<0||(i>0&&items[i-1].position<=s.position))||items.at(-1).position!==0)throw new FeishuError('INVALID_RESPONSE','The complete sticker order could not be established; refusing to reorder.');
+    const from=items.indexOf(matches[0]);
+    if(from===position-1)return {status:'unchanged',stickerId:matches[0].stickerId,from:from+1,position,total:items.length};
+    const desired=[...items];desired.splice(from,1);desired.splice(position-1,0,matches[0]);
+    const current=await this.rawList();
+    if(JSON.stringify(current.stickers.map(s=>s.stickerId))!==JSON.stringify(ids)||(before.updateTime!==null&&current.updateTime!==before.updateTime))throw new FeishuError('STICKERS_CHANGED','The sticker collection changed; list it again before reordering.');
+    // The legacy gateway requires contiguous descending positions and returns the reverse of the submitted order.
+    const stickers=[...desired].reverse().map((s,i)=>({...s,position:desired.length-1-i}));
+    const response=await this.gateway.call(102,'PatchStickersRequest',{stickers},{version:VERSION,mutating:true,operation:'sticker-move'});
+    try {const after=await this.rawList();if(JSON.stringify(after.stickers.map(s=>s.stickerId))===JSON.stringify(desired.map(s=>s.stickerId)))return {status:'moved',stickerId:matches[0].stickerId,from:from+1,position,total:items.length,requestId:response.requestId};}catch{}
+    return {status:'submitted_unconfirmed',stickerId:matches[0].stickerId,from:from+1,position,total:items.length,requestId:response.requestId};
+  }
   async download({stickerId,output,maxBytes=100*1024*1024}) {
     if(typeof output!=='string'||!output.trim())throw new FeishuError('INVALID_ARGUMENT','An output path is required.');
     if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>100*1024*1024)throw new FeishuError('INVALID_ARGUMENT','Invalid download size limit.');

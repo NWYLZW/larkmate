@@ -32,6 +32,7 @@ export class LarkMateClient {
   async addSticker(options) { return new Stickers(this.gateway).add(options); }
   async addStickerFile(options) { return new Stickers(this.gateway).addFile(options); }
   async removeSticker(options) { return new Stickers(this.gateway).remove(options); }
+  async moveSticker(options) { return new Stickers(this.gateway).move(options); }
   async downloadSticker(options) { return new Stickers(this.gateway).download(options); }
 
   async emojiList({ query } = {}) {

@@ -70,7 +70,7 @@ npx --registry=https://registry.npmjs.org/ skills add NWYLZW/larkmate --skill la
   - [x] 给消息添加和取消表情回应
   - [x] 查询、发送、添加和移除收藏的单个表情
   - [x] 下载单个表情或批量导出原文件
-  - [ ] 调整收藏表情的顺序
+  - [x] 调整收藏表情的顺序
   - [x] 获取消息链接
   - [x] 全局或按会话监听新消息，支持名称、正则、组合过滤和规则触发脚本
   - [x] 按 API key 限定消息服务的订阅范围

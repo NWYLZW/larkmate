@@ -24,8 +24,9 @@ import { createApiKey } from '../src/access-policy.js';
 import { startApiService } from '../src/api-service.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const program = new Command();
-program.name('larkmate').description('Operate Feishu as the logged-in user.').version('0.1.22');
+program.name('larkmate').description('Operate Feishu as the logged-in user.').version(version);
 program.option('--credentials-file <path>', 'read LarkMate credentials.json');
 program.option('--broker <path>', 'use a restricted local broker socket (or LARKMATE_BROKER)');
 program.option('--broker-token-file <path>', 'read the agent token (or LARKMATE_BROKER_TOKEN_FILE)');

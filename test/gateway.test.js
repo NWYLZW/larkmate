@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,12 @@ const encode = (name, value) => {
   return type.encode(type.fromObject(value)).finish();
 };
 const decode = (name, value) => proto.lookupType(name).decode(value);
+test('CLI version matches the published package version', async () => {
+  const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
+  const bin = fileURLToPath(new URL('../bin/larkmate.js', import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, [bin, '--version']);
+  assert.equal(stdout.trim(), version);
+});
 const readBody = async request => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);

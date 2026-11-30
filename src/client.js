@@ -366,7 +366,7 @@ export class LarkMateClient {
     const response = await this.gateway.call(5, 'PutMessageRequest', {
       type: 3, chatId, cid, isNotified: true, version: 1,
       content: { fileKey: file.key, fileName: file.name, fileSize: file.size },
-    }, { version: '5.7.0', mutating: true, operation: 'send-file' });
+    }, { version: '8.5.0', mutating: true, operation: 'send-file' });
     let id = null;
     try {
       if (response.packet.payload?.length) {
@@ -516,32 +516,44 @@ export class LarkMateClient {
     const elementIds = [];
     const atIds = [];
     const dictionary = {};
-    let remaining = text;
+    const markers = new Map();
+    for (const mention of mentions) {
+      requireNumericId(mention.id, 'mention ID');
+      const marker = `@${requireText(mention.name, 'mention name')}`;
+      if (markers.has(marker) && markers.get(marker) !== mention.id) throw new FeishuError('INVALID_ARGUMENT', 'A mention name cannot identify multiple users.');
+      markers.set(marker, mention.id);
+    }
+    const found = new Set();
     const addText = part => {
       if (!part) return;
       const id = shortId();
       elementIds.push(id);
       dictionary[id] = { tag: 1, property: this.gateway.encode('TextProperty', { content: part }) };
     };
-    for (const mention of mentions) {
-      requireNumericId(mention.id, 'mention ID');
-      const marker = `@${requireText(mention.name, 'mention name')}`;
-      const index = remaining.indexOf(marker);
-      if (index < 0) throw new FeishuError('INVALID_ARGUMENT', 'The mention marker is absent from the text.');
-      addText(remaining.slice(0, index));
+    let position = 0;
+    while (position < text.length) {
+      let next = null;
+      for (const [marker, userId] of markers) {
+        const index = text.indexOf(marker, position);
+        if (index >= 0 && (!next || index < next.index || index === next.index && marker.length > next.marker.length)) next = { marker, userId, index };
+      }
+      if (!next) break;
+      addText(text.slice(position, next.index));
       const id = shortId();
       elementIds.push(id);
       atIds.push(id);
-      dictionary[id] = { tag: 5, property: this.gateway.encode('AtProperty', { userId: mention.id, content: marker }) };
-      remaining = remaining.slice(index + marker.length);
+      dictionary[id] = { tag: 5, property: this.gateway.encode('AtProperty', { userId: next.userId, content: next.marker }) };
+      found.add(next.marker);
+      position = next.index + next.marker.length;
     }
-    addText(remaining);
+    if (found.size !== markers.size) throw new FeishuError('INVALID_ARGUMENT', 'The mention marker is absent from the text.');
+    addText(text.slice(position));
     const cid = shortId();
     const response = await this.gateway.call(5, 'PutMessageRequest', {
       type: 4, chatId, cid, isNotified: true, version: 1,
       ...(replyTo ? { parentId: replyTo, rootId: replyRoot || replyTo } : {}),
       content: { richText: { elementIds, innerText: text, elements: { dictionary }, atIds } },
-    }, { version: '5.7.0', mutating: true, operation: 'send' });
+    }, { version: '8.5.0', mutating: true, operation: 'send' });
     return { status: 'submitted_unconfirmed', chatId, cid, requestId: response.requestId };
   }
 

@@ -17,6 +17,8 @@ larkmate favorite-add --chat "$CHAT_ID" --message "$MESSAGE_ID"
 larkmate favorite-remove --favorite "$FAVORITE_ID"
 ```
 
+同一用户只需提供一次 `--mention`，正文中所有匹配的提及都会生效。
+
 文件须为非空普通文件且不超过 100 MiB。`accepted` 表示服务器返回相应 ID，`submitted_unconfirmed` 表示未可靠确认接收；不确定时先检查实际状态再决定是否重试。
 
 使用受限代理或系统用户委托发送文件或图片时，需要相应命令和目标会话的授权；文件由 Agent 自身读取，且还受策略 `maxFileBytes` 限制。

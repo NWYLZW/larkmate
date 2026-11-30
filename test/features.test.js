@@ -66,8 +66,9 @@ test('upload verifies each chunk, sends one message, and reports missing accepta
     const complete = decode('CompleteFileUploadRequest', body);
     assert.equal(complete.partToCrc32[1], crc32(contents));
     return encode('CompleteFileUploadResponse', { code: 0 });
-  }, async call(cmd, type, body) {
+  }, async call(cmd, type, body, options) {
     calls.push(cmd);
+    assert.equal(options.version, '8.5.0');
     assert.equal(body.type, 3);
     assert.equal(body.content.fileKey, 'file-key-1');
     const wire = decode('PutMessageRequest', encode('PutMessageRequest', body));
@@ -102,7 +103,8 @@ test('history returns file metadata and applies bounded time filters', async () 
 
 test('reply sends both parent and thread root and rejects an incomplete reply target', async () => {
   const requests = [];
-  const gateway = { encode, decode, async authenticate() {}, async call(command, type, body) {
+  const gateway = { encode, decode, async authenticate() {}, async call(command, type, body, options) {
+    assert.equal(options.version, '8.5.0');
     requests.push(decode('PutMessageRequest', encode('PutMessageRequest', body)));
     return { packet: {}, requestId: 'request' };
   } };
@@ -126,4 +128,17 @@ test('feed read state distinguishes manual marks, message counts and unavailable
   const result = await new LarkMateClient(gateway).chats({ scope: 'done' });
   assert.equal(result.scope, 'done');
   assert.deepEqual(result.items.map(x => x.unread), [true, false, null]);
+});
+
+test('send encodes every repeated mention in text order independently of option order', async () => {
+  let request;
+  const gateway = { encode, async authenticate() {}, async call(_command, _type, body) { request = decode('PutMessageRequest', encode('PutMessageRequest', body)); return { packet: {}, requestId: 'request' }; } };
+  const client = new LarkMateClient(gateway);
+  await client.send({ chatId: '500', text: '@Alice 你好 @Bob 再见 @Alice', mentions: [{ id: '2', name: 'Bob' }, { id: '1', name: 'Alice' }] });
+  const rich = request.content.richText;
+  const ats = rich.elementIds.map(id => rich.elements.dictionary[id]).filter(e => e.tag === 5).map(e => decode('AtProperty', e.property));
+  assert.deepEqual(ats.map(x => [x.userId, x.content]), [['1', '@Alice'], ['2', '@Bob'], ['1', '@Alice']]);
+  assert.equal(rich.atIds.length, 3);
+  await assert.rejects(client.send({ chatId: '500', text: '@Alice', mentions: [{ id: '1', name: 'Alice' }, { id: '2', name: 'Alice' }] }), { code: 'INVALID_ARGUMENT' });
+  await assert.rejects(client.send({ chatId: '500', text: '@Alice', mentions: [{ id: '1', name: 'Missing' }] }), { code: 'INVALID_ARGUMENT' });
 });

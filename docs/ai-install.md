@@ -28,7 +28,7 @@
 
 未使用系统用户委托或受限代理时，LarkMate 默认从 `~/.larkmate/credentials.json` 读取 Cookie，也支持 `LARKMATE_HOME`、`LARKMATE_COOKIE` 和 `--credentials-file`。先保留并检查已有登录态，可用 `larkmate status` 验证；不要读取或打印 Cookie 的值到对话、日志或命令参数中。
 
-如果没有可用登录态，引导用户在本机安全配置，不要要求用户把 Cookie、密码或验证码发到对话中。配置格式和手动步骤见 [快速安装](https://github.com/NWYLZW/larkmate/blob/main/INSTALL.md)。不能自动完成登录时，如实说明，不声称已经登录。
+如果没有可用登录态，在直连模式下读取已安装 Skill 的 `references/auth.md`；macOS Chrome 已登录飞书时，可按其中的脚本验证账号并恢复本机凭据。其他环境可引导用户按 [快速安装](https://github.com/NWYLZW/larkmate/blob/main/INSTALL.md) 在本机安全配置。不要要求用户把 Cookie、密码或验证码发到对话中。不能自动完成登录时，如实说明，不声称已经登录。
 
 安装后按需读取已安装 Skill 的 `SKILL.md` 和相关参考文件，依照用户的具体要求使用 CLI。当前能力包括会话与消息、会话管理和标签、群组管理、录制妙记及文字记录；以实际 CLI 帮助和 Skill 说明为准。发送消息、文件、权限申请及其他写操作应有用户指示；对于结果不确定的写入，先核查状态，避免重复提交。
 

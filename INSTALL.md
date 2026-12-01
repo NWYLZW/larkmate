@@ -51,6 +51,8 @@ larkmate status
 
 如果已有可用的凭据文件，直接执行 `larkmate status`，不必覆盖它。Cookie 失效时更新文件后重试。也可以通过 `LARKMATE_HOME` 选择配置目录、`LARKMATE_COOKIE` 提供 Cookie，或使用全局选项 `--credentials-file` 指定同格式文件；读取优先级依次为：指定文件、环境变量、配置目录。
 
+macOS Chrome 已登录飞书时，也可以让安装了 LarkMate Skill 的 AI 按 Skill 的登录恢复说明验证账户并更新本机凭据。
+
 ### 3. 安装 Agent Skill
 
 使用 [skills](https://github.com/vercel-labs/skills) 从项目仓库安装 Skill，按提示选择 Agent：

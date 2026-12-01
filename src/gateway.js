@@ -62,7 +62,7 @@ export class Gateway {
   }
 
   absorbCookies(headers) {
-    for (const row of headers.getSetCookie?.() || []) {
+    for (const row of headers?.getSetCookie?.() || []) {
       const first = row.split(';', 1)[0];
       const separator = first.indexOf('=');
       if (separator > 0) this.jar.set(first.slice(0, separator), first.slice(separator + 1));
@@ -100,6 +100,7 @@ export class Gateway {
         'x-request-id': randomUUID(),
       },
     }, { operation: 'authenticate' });
+    this.absorbCookies(response.headers);
     let body;
     try { body = await response.json(); } catch { /* classified below */ }
     const user = body?.data?.user;

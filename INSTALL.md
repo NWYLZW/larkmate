@@ -28,6 +28,10 @@ larkmate --help
 
 ### 2. 配置登录态
 
+macOS Chrome 用户可以运行 `larkmate login`，在打开的飞书页面完成登录，CLI 会验证并导入当前浏览器配置的登录态。已有账号信息无法确认时，按命令提示核对账号；具体步骤见 Skill 的登录恢复说明。
+
+其他环境可按下面的方式手动配置：
+
 登录飞书网页版后，在浏览器开发者工具中查找当前登录会话的飞书网页请求，并复制完整的 `Cookie` 请求头。Cookie 可以代表你的账号操作，请仅在本机保存，不要发给其他人、粘贴到聊天或写进终端命令。
 
 ```sh
@@ -51,7 +55,7 @@ larkmate status
 
 如果已有可用的凭据文件，直接执行 `larkmate status`，不必覆盖它。Cookie 失效时更新文件后重试。也可以通过 `LARKMATE_HOME` 选择配置目录、`LARKMATE_COOKIE` 提供 Cookie，或使用全局选项 `--credentials-file` 指定同格式文件；读取优先级依次为：指定文件、环境变量、配置目录。
 
-macOS Chrome 已登录飞书时，也可以让安装了 LarkMate Skill 的 AI 按 Skill 的登录恢复说明验证账户并更新本机凭据。
+登录后可按需运行 `larkmate auth-refresh` 更新当前会话，或运行 `larkmate auth-keepalive --recover-from-chrome` 定时刷新并在认证过期时尝试从已登录的 Chrome 恢复。飞书仍可能要求重新登录；定时刷新不会自动在后台启动。
 
 ### 3. 安装 Agent Skill
 

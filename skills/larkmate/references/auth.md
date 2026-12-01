@@ -2,7 +2,11 @@
 
 先运行 `larkmate status`。受限代理和系统用户委托应先检查各自的授权，不读取浏览器 Cookie、不切换账号，也不把 `POLICY_DENIED` 当成登录过期。仅在当前用户的直连模式下，根据用户的登录或修复请求处理凭据；`authenticate` 返回 401 或 `AUTH_FAILED` 时可尝试恢复。单个资源无权限、网络故障或写入结果不确定不等同于登录过期。
 
-macOS 上，如果用户已在 Chrome 登录飞书，可以使用本 Skill 的 `scripts/chrome-login-macos.mjs`。它只读取所选 Chrome 配置中飞书域名的 Cookie，通过系统钥匙串解密，在私有临时目录使用 `larkmate status` 验证，并只输出账户 ID 和名称。脚本需要 `node:sqlite` 支持；旧版 Node、其他浏览器或其他系统可按安装文档手动配置。
+在 macOS Chrome 上，优先运行 `larkmate login`；命令会打开飞书网页登录页面，用户按页面提示打开或扫码登录后，CLI 验证账号并导入凭据。指定浏览器配置用 `--profile 'Profile 2'`；只输出链接、不打开浏览器用 `--no-open`。旧凭据已过期且无法确认原账号时，先核对命令返回的浏览器账号，再用 `--expect-user-id <用户ID>` 重试。已保存的账号 ID 与浏览器账号不一致时，命令拒绝覆盖。该流程需要当前 Chrome 配置可用及 Node.js 的 `node:sqlite` 支持。
+
+在支持 Unix 文件权限的系统上，`larkmate auth-refresh` 验证当前账号并保存服务端返回的更新 Cookie；`larkmate auth-keepalive` 可按需启动定时刷新，默认 30 分钟，用 Ctrl+C 停止。添加 `--recover-from-chrome` 时，认证过期会尝试从同一账号已登录的 macOS Chrome 恢复；浏览器也已退出或账号不匹配时仍需处理登录。它们不能保证登录永久有效；飞书或企业要求重新登录、账号失效或权限不足时应停止并重新处理，不尝试绕过。定时刷新不会自动启动或注册后台服务。
+
+需要单独检查 Chrome 登录态时，可以使用本 Skill 的 `scripts/chrome-login-macos.mjs`。它只读取所选 Chrome 配置中飞书域名的 Cookie，通过系统钥匙串解密，在私有临时目录使用 `larkmate status` 验证，并只输出账户 ID 和名称。旧版 Node、其他浏览器或其他系统可按安装文档手动配置。
 
 1. 执行 `node <本 Skill 目录>/scripts/chrome-login-macos.mjs` 验证 Chrome 默认配置。其他 Chrome 配置可加 `--profile 'Profile 2'`，仅检查用户选定的配置。
 2. 对照用户指定的账号或已有上下文确认返回的账户；无法确定时先向用户确认。验证通过且账号匹配后，执行 `node <本 Skill 目录>/scripts/chrome-login-macos.mjs --apply --expect-user-id <返回的用户ID>`；使用其他配置时同样传入 `--profile`。脚本会再次验证账号，再原子更新当前用户的 LarkMate 凭据文件。

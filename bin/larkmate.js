@@ -23,6 +23,9 @@ import { createRuleOutput, loadListenRules, startListenService } from '../src/li
 import { createNameResolver } from '../src/listen-names.js';
 import { createApiKey } from '../src/access-policy.js';
 import { startApiService } from '../src/api-service.js';
+import { refreshCredentials, refreshWithRecovery } from '../src/auth.js';
+import { browserLogin, FEISHU_LOGIN_URL } from '../src/browser-login.js';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -171,6 +174,28 @@ program.command('broker-info').description('Show the permissions assigned to thi
 
 program.command('status').description('Check the current user login.')
   .action(async () => output(await (await client()).status()));
+
+function requireDirectAuth() {
+  if(configuredBroker()||configuredBrokerToken()||configuredDelegate()||process.env.LARKMATE_COOKIE)throw new FeishuError('UNSUPPORTED_MODE','Login maintenance requires direct mode and a protected credentials file.');
+}
+program.command('login').description('Open Feishu login in macOS Chrome and import the verified browser session.')
+  .option('--profile <name>', 'Chrome profile, Default or Profile N', 'Default')
+  .option('--expect-user-id <id>', 'expected numeric user ID for an existing account')
+  .option('--timeout <seconds>', 'wait for login, 5 to 900 seconds', '180')
+  .option('--no-open', 'print the login link without opening Chrome')
+  .action(async o=>{requireDirectAuth();if(program.opts().credentialsFile)throw new FeishuError('UNSUPPORTED_MODE','Browser login updates the default credentials file only.');
+    process.stderr.write(`Sign in to Feishu in Chrome: ${FEISHU_LOGIN_URL}\n`);
+    output(await browserLogin({credentialsFile:serviceAccountFile(),profile:o.profile,expectedUserId:o.expectUserId,timeoutSeconds:Number(o.timeout),openBrowser:o.open}));});
+program.command('auth-refresh').description('Refresh cookies returned by Feishu for the current account.')
+  .action(async()=>{requireDirectAuth();output(await refreshCredentials(serviceAccountFile()));});
+program.command('auth-keepalive').description('Periodically refresh the current session until interrupted.')
+  .option('--interval <seconds>', 'refresh interval in seconds, at least 300', '1800')
+  .option('--recover-from-chrome', 'on expired login, reuse a verified macOS Chrome session')
+  .option('--profile <name>', 'Chrome profile for recovery', 'Default')
+  .action(async o=>{requireDirectAuth();const interval=Number(o.interval);if(!Number.isSafeInteger(interval)||interval<300||interval>86400)throw new FeishuError('INVALID_ARGUMENT','Interval must be 300 to 86400 seconds.');
+    if(o.recoverFromChrome&&program.opts().credentialsFile)throw new FeishuError('UNSUPPORTED_MODE','Chrome recovery updates the default credentials file only.');
+    const controller=new AbortController(),stop=()=>controller.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
+    try{while(!controller.signal.aborted){output(await refreshWithRecovery(serviceAccountFile(),{recover:!!o.recoverFromChrome,profile:o.profile}));try{await delay(interval*1000,undefined,{signal:controller.signal})}catch(error){if(error.name!=='AbortError')throw error}}}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop)}});
 
 program.command('search').description('Search users, bots and groups.')
   .requiredOption('--query <text>', 'search text')

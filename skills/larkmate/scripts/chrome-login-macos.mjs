@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { realpathSync } from 'node:fs';
 
 export function decryptChromeCookie(row, key, version) {
   if (row.value) return row.value;
@@ -77,4 +78,4 @@ async function main() {
     console.log(JSON.stringify({ok:true,status:options.apply?'updated':'verified',user:{id:user.id,name:user.name||null}}));
   } finally {await rm(dir,{recursive:true,force:true})}
 }
-if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])main().catch(error=>{console.error(JSON.stringify({ok:false,error:error.message}));process.exitCode=1});
+if(process.argv[1]&&fileURLToPath(import.meta.url)===realpathSync(process.argv[1]))main().catch(error=>{console.error(JSON.stringify({ok:false,error:error.message}));process.exitCode=1});

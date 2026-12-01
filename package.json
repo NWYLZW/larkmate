@@ -1,6 +1,6 @@
 {
   "name": "larkmate",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "description": "A small, user-identity Feishu CLI with a modular gateway client",
   "type": "module",
   "license": "UNLICENSED",

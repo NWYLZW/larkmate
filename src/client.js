@@ -544,12 +544,13 @@ export class LarkMateClient {
     return { items, hasMore: !!result.hasMore };
   }
 
-  async send({ chatId, text, mentions = [], emojis = [], replyTo, replyRoot }) {
+  async send({ chatId, text, mentions = [], emojis = [], replyTo, replyRoot, thread = false }) {
     requireNumericId(chatId, 'chat ID');
     requireText(text, 'text');
     if (replyTo) requireNumericId(replyTo, 'reply message ID');
     if (replyRoot) requireNumericId(replyRoot, 'reply root ID');
     if (replyRoot && !replyTo) throw new FeishuError('INVALID_ARGUMENT', 'reply-root requires reply-to.');
+    if (typeof thread !== 'boolean' || (thread && !replyTo)) throw new FeishuError('INVALID_ARGUMENT', 'thread requires reply-to.');
     if (!Array.isArray(mentions)) throw new FeishuError('INVALID_ARGUMENT', 'mentions must be a list.');
     if (!Array.isArray(emojis)) throw new FeishuError('INVALID_ARGUMENT', 'emojis must be a list.');
     await this.gateway.authenticate();
@@ -595,23 +596,26 @@ export class LarkMateClient {
     const response = await this.gateway.call(5, 'PutMessageRequest', {
       type: 4, chatId, cid, isNotified: true, version: 1,
       ...(replyTo ? { parentId: replyTo, rootId: replyRoot || replyTo } : {}),
+      ...(thread ? { isReplyInThread: true } : {}),
       content: { richText: { elementIds, innerText: text, elements: { dictionary }, atIds } },
     }, { version: '8.5.0', mutating: true, operation: 'send' });
     return { status: 'submitted_unconfirmed', chatId, cid, requestId: response.requestId };
   }
 
-  async sendRich({ chatId, segments, title, replyTo, replyRoot }) {
+  async sendRich({ chatId, segments, title, replyTo, replyRoot, thread = false }) {
     requireInt64Id(chatId, 'chat ID');
     if (title != null) requireText(title, 'title');
     if (replyTo) requireInt64Id(replyTo, 'reply message ID');
     if (replyRoot) requireInt64Id(replyRoot, 'reply root ID');
     if (replyRoot && !replyTo) throw new FeishuError('INVALID_ARGUMENT', 'reply-root requires reply-to.');
+    if (typeof thread !== 'boolean' || (thread && !replyTo)) throw new FeishuError('INVALID_ARGUMENT', 'thread requires reply-to.');
     await this.gateway.authenticate();
     const richText = buildRichText(this.gateway, segments);
     const cid = shortId();
     const response = await this.gateway.call(5, 'PutMessageRequest', {
       type: title == null ? 4 : 2, chatId, cid, isNotified: true, version: 1,
       ...(replyTo ? { parentId: replyTo, rootId: replyRoot || replyTo } : {}),
+      ...(thread ? { isReplyInThread: true } : {}),
       content: { ...(title == null ? {} : { title }), richText },
     }, { version: '8.5.0', mutating: true, operation: 'send-rich' });
     return { status: 'submitted_unconfirmed', chatId, cid, requestId: response.requestId };

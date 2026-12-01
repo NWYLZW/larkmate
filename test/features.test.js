@@ -114,7 +114,17 @@ test('reply sends both parent and thread root and rejects an incomplete reply ta
   assert.equal(requests[0].rootId, '100');
   await client.send({ chatId: '500', text: 'reply', replyTo: '123' });
   assert.equal(requests[1].rootId, '123');
+  assert.notEqual(requests[1].isReplyInThread, true);
+  await client.send({ chatId: '500', text: 'topic', replyTo: '123', thread: true });
+  assert.equal(requests[2].isReplyInThread, true);
+  assert.equal(requests[2].rootId, '123');
+  await client.sendRich({ chatId: '500', segments: [{ type: 'text', text: 'topic' }], replyTo: '124', replyRoot: '123', thread: true });
+  assert.equal(requests[3].isReplyInThread, true);
+  assert.equal(requests[3].rootId, '123');
+  assert.equal(requests[3].parentId, '124');
   await assert.rejects(client.send({ chatId: '500', text: 'reply', replyRoot: '100' }), { code: 'INVALID_ARGUMENT' });
+  await assert.rejects(client.send({ chatId: '500', text: 'topic', thread: true }), { code: 'INVALID_ARGUMENT' });
+  await assert.rejects(client.sendRich({ chatId: '500', segments: [{ type: 'text', text: 'topic' }], thread: true }), { code: 'INVALID_ARGUMENT' });
 });
 
 test('feed read state distinguishes manual marks, message counts and unavailable data', async () => {

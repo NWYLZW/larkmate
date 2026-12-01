@@ -512,13 +512,14 @@ program.command('send').description('Send text once as the user; delivery remain
   .option('--emoji <key>', 'turn each :key: marker into a Feishu emoji; repeatable', collect, [])
   .option('--reply-to <id>', 'reply to a numeric message ID')
   .option('--reply-root <id>', 'root ID when replying to an existing reply')
+  .option('--thread', 'create or reply in the message topic; requires --reply-to')
   .action(async options => {
     const mentions = options.mention.map(value => {
       const colon = value.indexOf(':');
       if (colon < 1) throw new FeishuError('INVALID_ARGUMENT', 'A mention must use id:name.');
       return { id: value.slice(0, colon), name: value.slice(colon + 1) };
     });
-    output(await (await client()).send({ chatId: options.chat, text: options.text, mentions, emojis: options.emoji, replyTo: options.replyTo, replyRoot: options.replyRoot }));
+    output(await (await client()).send({ chatId: options.chat, text: options.text, mentions, emojis: options.emoji, replyTo: options.replyTo, replyRoot: options.replyRoot, thread: options.thread }));
   });
 
 program.command('emoji-list').description('List available Feishu emoji names and keys.')
@@ -554,12 +555,13 @@ program.command('send-rich').description('Send structured text, links, mentions 
   .requiredOption('--json <path>', 'JSON file or - for standard input')
   .option('--reply-to <id>', 'reply to a numeric message ID')
   .option('--reply-root <id>', 'root ID when replying to an existing reply')
+  .option('--thread', 'create or reply in the message topic; requires --reply-to')
   .action(async options => {
     const input = await readJson(options.json);
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['segments', 'title'].includes(k))) {
       throw new FeishuError('INVALID_ARGUMENT', 'JSON must contain segments and an optional title.');
     }
-    output(await (await client()).sendRich({ chatId: options.chat, segments: input.segments, title: input.title, replyTo: options.replyTo, replyRoot: options.replyRoot }));
+    output(await (await client()).sendRich({ chatId: options.chat, segments: input.segments, title: input.title, replyTo: options.replyTo, replyRoot: options.replyRoot, thread: options.thread }));
   });
 
 program.command('send-file').description('Upload and send a local file as the user.')

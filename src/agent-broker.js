@@ -167,7 +167,7 @@ export function authorize(policy, request) {
   }
   if (scope === 'chatObject' || scope === 'send') {
     if (args.length !== 1 || !object(args[0]) || !chatAllowed(args[0].chatId)) denied();
-    const keys = scope === 'send' ? (method === 'sendRich' ? ['chatId', 'segments', 'title', 'replyTo', 'replyRoot'] : ['chatId', 'text', 'mentions', 'emojis', 'replyTo', 'replyRoot'])
+    const keys = scope === 'send' ? (method === 'sendRich' ? ['chatId', 'segments', 'title', 'replyTo', 'replyRoot', 'thread'] : ['chatId', 'text', 'mentions', 'emojis', 'replyTo', 'replyRoot', 'thread'])
       : method === 'sendSticker' ? ['chatId', 'stickerId']
       : method === 'historyPages' ? ['chatId', 'limit', 'start', 'pages', 'query', 'sender', 'after', 'before']
         : method === 'members' ? ['chatId', 'cursor', 'offset', 'limit']
@@ -186,6 +186,7 @@ export function authorize(policy, request) {
                         : method === 'setPost' ? ['chatId','mode','addUsers','removeUsers']
                           : method === 'history' ? ['chatId','cursor','count'] : ['chatId', 'botId'];
     if (!only(args[0], keys)) denied();
+    if (scope === 'send' && args[0].thread != null && typeof args[0].thread !== 'boolean') denied();
     // A reply ID may refer to another chat, and mentions can notify additional users.
     if (scope === 'send' && method === 'sendRich' && !Array.isArray(args[0].segments)) denied();
     if (scope === 'send' && !policy.allowAllChats && (args[0].replyTo || args[0].replyRoot || (args[0].mentions?.length ?? 0) !== 0 || (args[0].segments?.some(segment => segment?.type === 'mention') ?? false))) denied();

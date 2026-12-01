@@ -41,6 +41,10 @@ test('broker authorization binds operation, target, arguments and resource scope
   assert.throws(() => authorize(policy, request('history', 'client', 'send', { chatId: '123', text: 'x' })), { code: 'POLICY_DENIED' });
   assert.throws(() => authorize(policy, request('pin', 'controls', 'pin', '123', false)), { code: 'POLICY_DENIED' });
   assert.throws(() => authorize(policy, request('send', 'client', 'send', { chatId: '123', text: 'x', replyTo: '999' })), { code: 'POLICY_DENIED' });
+  assert.throws(() => authorize(policy, request('send', 'client', 'send', { chatId: '123', text: 'x', replyTo: '999', thread: true })), { code: 'POLICY_DENIED' });
+  const threadPolicy = parsePolicy({ version: 1, allow: ['send'], allowAllChats: true });
+  assert.doesNotThrow(() => authorize(threadPolicy, request('send', 'client', 'send', { chatId: '123', text: 'x', replyTo: '999', thread: true })));
+  assert.throws(() => authorize(threadPolicy, request('send', 'client', 'send', { chatId: '123', text: 'x', replyTo: '999', thread: 'true' })), { code: 'POLICY_DENIED' });
   assert.throws(() => authorize(policy, request('send', 'client', 'send', { chatId: '123', text: 'x', mentions: [{ id: '9', name: 'x' }] })), { code: 'POLICY_DENIED' });
   assert.throws(() => authorize(policy, request('history', 'client', 'historyPages', { chatId: '123', path: '/private' })), { code: 'POLICY_DENIED' });
   assert.doesNotThrow(() => authorize(policy, request('minutes-export', 'minutes', 'transcript', 'https://meetings.feishu.cn/minutes/minute_token_123')));

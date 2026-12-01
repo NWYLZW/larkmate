@@ -38,6 +38,7 @@ npx --registry=https://registry.npmjs.org/ skills add NWYLZW/larkmate --skill la
 已勾选表示已实现，未勾选表示暂不支持；具体使用仍受当前用户权限限制。
 
 - 登录
+  - [x] 直接生成飞书扫码登录二维码，输出 Agent 可读取的登录状态
   - [x] 通过飞书网页登录并导入个人登录态（macOS Chrome）
   - [x] 按需刷新会话及尝试从已登录的浏览器恢复
 - 会话

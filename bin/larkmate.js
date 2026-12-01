@@ -26,6 +26,8 @@ import { startApiService } from '../src/api-service.js';
 import { refreshCredentials, refreshWithRecovery } from '../src/auth.js';
 import { browserLogin, FEISHU_LOGIN_URL } from '../src/browser-login.js';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createInterface } from 'node:readline';
+import { qrLogin } from '../src/qr-login.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -186,6 +188,17 @@ program.command('login').description('Open Feishu login in macOS Chrome and impo
   .action(async o=>{requireDirectAuth();if(program.opts().credentialsFile)throw new FeishuError('UNSUPPORTED_MODE','Browser login updates the default credentials file only.');
     process.stderr.write(`Sign in to Feishu in Chrome: ${FEISHU_LOGIN_URL}\n`);
     output(await browserLogin({credentialsFile:serviceAccountFile(),profile:o.profile,expectedUserId:o.expectUserId,timeoutSeconds:Number(o.timeout),openBrowser:o.open}));});
+program.command('login-qr').description('Create a QR login and emit newline-delimited status events.')
+  .option('--output <path>', 'save the QR PNG to a new file; default is a private temporary file')
+  .option('--expect-user-id <id>', 'expected numeric user ID')
+  .option('--timeout <seconds>', 'login deadline, 10 to 900 seconds', '180')
+  .action(async o=>{requireDirectAuth();const controller=new AbortController(),stop=()=>controller.abort();process.once('SIGINT',stop);process.once('SIGTERM',stop);
+    const emit=event=>process.stdout.write(`${JSON.stringify({ok:true,...event})}\n`);
+    const confirmAccount=(user,signal)=>new Promise(resolve=>{const input=createInterface({input:process.stdin,crlfDelay:Infinity});let done=false;
+      const finish=value=>{if(done)return;done=true;signal.removeEventListener('abort',aborted);input.close();resolve(value)};
+      const aborted=()=>finish(false);signal.addEventListener('abort',aborted,{once:true});input.once('close',()=>finish(false));input.once('line',line=>{try{const data=JSON.parse(line);finish(line.length<=4096&&data?.confirmUserId===user.id)}catch{finish(false)}});if(signal.aborted)finish(false)});
+    try{await qrLogin({credentialsFile:serviceAccountFile(),outputPath:o.output,expectedUserId:o.expectUserId,timeoutSeconds:Number(o.timeout),signal:controller.signal,emit,confirmAccount});}
+    finally{process.off('SIGINT',stop);process.off('SIGTERM',stop)}});
 program.command('auth-refresh').description('Refresh cookies returned by Feishu for the current account.')
   .action(async()=>{requireDirectAuth();output(await refreshCredentials(serviceAccountFile()));});
 program.command('auth-keepalive').description('Periodically refresh the current session until interrupted.')

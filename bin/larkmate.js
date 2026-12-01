@@ -28,6 +28,8 @@ import { browserLogin, FEISHU_LOGIN_URL } from '../src/browser-login.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { qrLogin } from '../src/qr-login.js';
+import { loginRecoveryAdvice } from '../src/auth-advice.js';
+import { readLoginPreference, setLoginPreference } from '../src/login-preference.js';
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -180,6 +182,11 @@ program.command('status').description('Check the current user login.')
 function requireDirectAuth() {
   if(configuredBroker()||configuredBrokerToken()||configuredDelegate()||process.env.LARKMATE_COOKIE)throw new FeishuError('UNSUPPORTED_MODE','Login maintenance requires direct mode and a protected credentials file.');
 }
+program.command('login-preference').description('Read or set the account owner’s auto-login preference for agents.')
+  .option('--auto <true|false>', 'persist whether agents may initiate login automatically')
+  .action(async o=>{requireDirectAuth();if(o.auto===undefined)return output(await readLoginPreference(serviceAccountFile()));
+    if(!['true','false'].includes(o.auto))throw new FeishuError('INVALID_ARGUMENT','Use --auto true or --auto false.');
+    output(await setLoginPreference(serviceAccountFile(),o.auto==='true'));});
 program.command('login').description('Open Feishu login in macOS Chrome and import the verified browser session.')
   .option('--profile <name>', 'Chrome profile, Default or Profile N', 'Default')
   .option('--expect-user-id <id>', 'expected numeric user ID for an existing account')
@@ -704,6 +711,9 @@ try {
   const safe = error instanceof FeishuError
     ? { code: error.code, message: error.message, ...error.details }
     : { code: 'CLI_ERROR', message: 'The command could not be completed.' };
+  const remote=!!(program.opts().broker||process.env.LARKMATE_BROKER||program.opts().brokerTokenFile||process.env.LARKMATE_BROKER_TOKEN_FILE||program.opts().delegateOwner||process.env.LARKMATE_DELEGATE_OWNER||program.opts().delegateLauncher||process.env.LARKMATE_DELEGATE_LAUNCHER);
+  const recovery=error instanceof FeishuError?loginRecoveryAdvice(error,{direct:!remote&&!['login','login-qr'].includes(activeCommand),environmentCookie:!!process.env.LARKMATE_COOKIE,customCredentials:!!program.opts().credentialsFile}):null;
+  if(recovery)safe.recovery=recovery;
   process.stderr.write(`${JSON.stringify({ ok: false, error: safe })}\n`);
   process.exitCode = 1;
 }

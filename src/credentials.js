@@ -11,12 +11,12 @@ export async function loadCookie({ file, env = process.env, home = homedir() } =
     const path = file || join(env.LARKMATE_HOME || join(home, '.larkmate'), 'credentials.json');
     let contents;
     try { contents = await readFile(path, 'utf8'); }
-    catch { throw new FeishuError('CREDENTIALS_UNAVAILABLE', 'Cannot read LarkMate credentials.'); }
+    catch (error) { throw new FeishuError('CREDENTIALS_UNAVAILABLE', 'Cannot read LarkMate credentials.', error.code === 'ENOENT' ? { reason: 'not_configured' } : {}); }
     try { cookie = JSON.parse(contents).cookie; }
     catch { throw new FeishuError('CREDENTIALS_INVALID', 'Credentials must be JSON with a cookie field.'); }
   }
   if (typeof cookie !== 'string' || !cookie.trim() || cookie === 'SETUP_NEEDED') {
-    throw new FeishuError('CREDENTIALS_UNAVAILABLE', 'No usable user Cookie is configured.');
+    throw new FeishuError('CREDENTIALS_UNAVAILABLE', 'No usable user Cookie is configured.', { reason: 'not_configured' });
   }
   if (/[^\x00-\xff]/.test(cookie) || /[\r\n]/.test(cookie)) {
     throw new FeishuError('CREDENTIALS_INVALID', 'The Cookie contains invalid header characters.');

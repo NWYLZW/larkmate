@@ -59,6 +59,8 @@ larkmate status
 
 登录后可按需运行 `larkmate auth-refresh` 更新当前会话，或运行 `larkmate auth-keepalive --recover-from-chrome` 定时刷新并在认证过期时尝试从已登录的 Chrome 恢复。飞书仍可能要求重新登录；定时刷新不会自动在后台启动。
 
+Agent 默认根据当前请求判断是否发起登录；明确希望以后自动发起扫码时，可运行 `larkmate login-preference --auto true`，关闭时用 `--auto false`。扫码仍需本人确认。
+
 ### 3. 安装 Agent Skill
 
 使用 [skills](https://github.com/vercel-labs/skills) 从项目仓库安装 Skill，按提示选择 Agent：
